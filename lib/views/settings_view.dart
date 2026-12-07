@@ -169,6 +169,8 @@ class _SettingsViewState extends State<SettingsView> {
                                     const VoskTranscriptionSetupView())),
                       ),
                   ]),
+                  // drive backup needs a google oauth client for this bundle id; hidden on ios until one exists
+                  if (!Platform.isIOS)
                   SettingsSection(title: const Text("Backup"), tiles: [
                     SettingsTile.navigation(
                       title: const Text("Backup Settings"),
