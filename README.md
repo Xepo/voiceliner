@@ -19,7 +19,8 @@ This project is AGPLv3 but with an exception for the App Store. [Learn More](CON
 
 ## Building
 
-- Install flutter
+- Install flutter (Dart 3.2+, Flutter 3.16+)
+- `cp .env.example .env` (`.env` is a bundled asset and gitignored; blank values are fine for dev)
 - `flutter run lib/main.dart`
 
 ## Rebuilding Icons

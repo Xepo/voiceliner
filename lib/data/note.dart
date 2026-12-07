@@ -2,7 +2,7 @@ import 'dart:collection';
 
 import 'package:intl/intl.dart';
 
-class Note extends LinkedListEntry<Note> {
+final class Note extends LinkedListEntry<Note> {
   final String id;
   String? filePath;
   DateTime dateCreated;
