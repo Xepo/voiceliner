@@ -48,13 +48,9 @@ live in `ios/fastlane/Appfile`.
 
 | Env Var                                      | Value                                             |
 |----------------------------------------------|---------------------------------------------------|
-| PLAY_APP_IDENTIFIER                          | android com.blablabla.bla                         |
 | CONNECT_KEY                                  | app store connect .p8 file contents (Admin role)  |
 | CONNECT_KEY_ID                               | app store connect key id                          |
 | CONNECT_ISSUER_ID                            | app store connect key issuer id                   |
-| GOOGLE_PLAY_JSON_CONTENT                     | base64 encoded json keys for google play fastlane |
-| KEYSTORE                                     | base64 encoded keystore.jks                       |
-| KEY_PROPERTIES                               | key.properties seen above                         |
 | SENTRY_DSN                                   | for sentry logging                                |
 
 For local deployment, populate the following `.env` files:
