@@ -11,7 +11,6 @@ import 'package:voice_outliner/data/note.dart';
 import 'package:voice_outliner/data/outline.dart';
 import 'package:voice_outliner/repositories/db_repository.dart';
 import 'package:voice_outliner/repositories/ios_speech_recognizer.dart';
-import 'package:voice_outliner/repositories/vosk_speech_recognizer.dart';
 import 'package:voice_outliner/state/player_state.dart';
 
 import '../consts.dart';
@@ -71,9 +70,7 @@ class NotesModel extends ChangeNotifier {
 
   Future<void> _transcribeNote(Note note) async {
     final path = _playerModel.getPathFromFilename(note.filePath!);
-    final res = Platform.isIOS
-        ? await recognizeNoteIOS(path, locale)
-        : await voskSpeechRecognize(path);
+    final res = await recognizeNoteIOS(path, locale);
     // Guard against writing after user went back
     if (isReady) {
       note.transcribed = true;

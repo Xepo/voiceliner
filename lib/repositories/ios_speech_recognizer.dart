@@ -41,7 +41,7 @@ Future<bool> tryTxPermissionIOS() async {
   }
 }
 
-/// Returns a map {"en-US": "English (US)"}
+/// Returns a map {"en": "English"} of languages the on-device model covers
 Future<Map<String, String>> getLocaleOptions() async {
   if (!Platform.isIOS) {
     print("Not IOS");

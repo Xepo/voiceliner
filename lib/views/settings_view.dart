@@ -7,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:voice_outliner/consts.dart';
 import 'package:voice_outliner/state/outline_state.dart';
-import 'package:voice_outliner/views/vosk_transcription_setup_view.dart';
 
 import '../repositories/ios_speech_recognizer.dart';
 import 'drive_settings_view.dart';
@@ -154,19 +153,8 @@ class _SettingsViewState extends State<SettingsView> {
                                     const IOSTranscriptionSetupView())),
                         leading: const Icon(Icons.language),
                         title: const Text("Transcription Language"),
-                        description: const Text("uses iOS transcription"),
-                      ),
-                    if (Platform.isAndroid)
-                      SettingsTile.navigation(
-                        enabled: shouldTranscribe,
-                        leading: const Icon(Icons.language),
-                        title: const Text("Transcription Setup"),
-                        description: const Text("uses Vosk transcription"),
-                        onPressed: (c) => Navigator.push(
-                            c,
-                            MaterialPageRoute(
-                                builder: (_) =>
-                                    const VoskTranscriptionSetupView())),
+                        description:
+                            const Text("on-device Parakeet model"),
                       ),
                   ]),
                   // drive backup needs a google oauth client for this bundle id; hidden on ios until one exists

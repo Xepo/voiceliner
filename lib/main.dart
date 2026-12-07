@@ -8,14 +8,12 @@ import 'package:sentry_flutter/sentry_flutter.dart' as sentry;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voice_outliner/repositories/db_repository.dart';
 import 'package:voice_outliner/repositories/drive_backup.dart';
-import 'package:voice_outliner/repositories/vosk_speech_recognizer.dart';
 import 'package:voice_outliner/state/outline_state.dart';
 import 'package:voice_outliner/state/player_state.dart';
 import 'package:voice_outliner/views/ios_transcription_setup_view.dart';
 import 'package:voice_outliner/views/notes_view.dart';
 import 'package:voice_outliner/views/onboarding_view.dart';
 import 'package:voice_outliner/views/outlines_view.dart';
-import 'package:voice_outliner/views/vosk_transcription_setup_view.dart';
 
 import 'consts.dart';
 import 'globals.dart';
@@ -24,7 +22,6 @@ final routes = {
   "/": const OutlinesView(),
   "/notes": const NotesView(),
   "/onboarding": const OnboardingView(),
-  "/transcription_setup_vosk": const VoskTranscriptionSetupView(),
   "/transcription_setup_ios": const IOSTranscriptionSetupView()
 };
 
@@ -55,12 +52,6 @@ Future<void> main() async {
   }
   if (sharedPrefs.getBool(driveEnabledKey) ?? false) {
     await googleSignIn.signInSilently();
-  }
-  if (Platform.isAndroid) {
-    final modelDir = sharedPrefs.getString(modelDirKey);
-    if (modelDir != null) {
-      await voskInitModel(modelDir);
-    }
   }
   void appRunner() => runApp(MultiProvider(
           providers: [
@@ -119,13 +110,6 @@ class _VoiceOutlinerAppState extends State<VoiceOutlinerApp> {
 
   String _initialRoute() {
     final lastRoute = widget.sharedPreferences.getString(lastRouteKey);
-    // If you've onboarded but don't have language set up on android
-    if (Platform.isAndroid &&
-        widget.sharedPreferences.getString(modelDirKey) == null &&
-        (widget.sharedPreferences.getBool(shouldTranscribeKey) ?? true) &&
-        lastRoute != null) {
-      return "/transcription_setup_vosk";
-    }
     // If you've onboarded but don't have language set up on iOS
     if (Platform.isIOS &&
         widget.sharedPreferences.getString(localeKey) == null &&
