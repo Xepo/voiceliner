@@ -24,9 +24,14 @@ class _IOSLocaleSelectorState extends State<IOSLocaleSelector> {
     sharedPreferences = await SharedPreferences.getInstance();
     locales = await getLocaleOptions();
     setState(() {
-      // Initiate side effect so if the user doesn't touch the dropdown, it's saved as en-US
-      if (sharedPreferences.getString(localeKey) == null) {
-        sharedPreferences.setString(localeKey, "en-US");
+      // Keys are bare language codes ("en"). Older installs stored SFSpeech
+      // locale ids ("en-US"); migrate to the language prefix, or "en" if the
+      // model doesn't cover it, so the dropdown value always exists in items.
+      final stored = sharedPreferences.getString(localeKey);
+      final lang = stored?.split(RegExp("[-_]")).first.toLowerCase();
+      final next = (lang != null && locales.containsKey(lang)) ? lang : "en";
+      if (stored != next) {
+        sharedPreferences.setString(localeKey, next);
       }
       isInited = true;
     });
@@ -47,7 +52,9 @@ class _IOSLocaleSelectorState extends State<IOSLocaleSelector> {
         menuMaxHeight: 300,
         isExpanded: true,
         items: items,
-        value: sharedPreferences.getString(localeKey) ?? "en-US",
+        value: locales.isEmpty
+            ? null
+            : (sharedPreferences.getString(localeKey) ?? "en"),
         onChanged: (v) {
           setState(() {
             sharedPreferences.setString(localeKey, v!);

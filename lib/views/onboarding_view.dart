@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:introduction_screen/introduction_screen.dart';
@@ -56,9 +55,7 @@ class _OnboardingViewState extends State<OnboardingView> {
   void onDone() {
     Navigator.pushNamedAndRemoveUntil(
         context,
-        Platform.isIOS
-            ? "/transcription_setup_ios"
-            : "/transcription_setup_vosk",
+        "/transcription_setup_ios",
         (_) => false);
   }
 

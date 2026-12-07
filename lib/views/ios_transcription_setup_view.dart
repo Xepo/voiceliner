@@ -19,6 +19,11 @@ class IOSTranscriptionSetupView extends StatelessWidget {
               "Select transcription language",
               style: TextStyle(fontSize: 18.0),
             ),
+            const SizedBox(height: 10),
+            const Text(
+              "Transcription runs entirely on your phone. The speech model (~600 MB) downloads the first time it's needed, so use Wi-Fi.",
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 20),
             const IOSLocaleSelector(),
             const SizedBox(height: 20),

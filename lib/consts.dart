@@ -10,8 +10,6 @@ const showArchivedKey = "show_archived";
 const allowRetranscriptionKey = "allow_retranscription";
 const lastRouteKey = "last_route";
 const lastOutlineKey = "last_outline";
-const modelDirKey = "model_dir";
-const modelLanguageKey = "model_language";
 const localeKey = "ios_locale";
 const autoDeleteOldBackupsKey = "auto_delete_old_backups";
 
