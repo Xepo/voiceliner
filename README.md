@@ -42,27 +42,19 @@ flutter pub run flutter_launcher_icons:main
   storeFile=/keystore/location
 ```
 
-For continuous integration:
+For continuous integration (GitHub Actions secrets). iOS signs with Xcode automatic signing
+via the App Store Connect API key, so no fastlane match repo is needed; bundle id and team id
+live in `ios/fastlane/Appfile`.
 
 | Env Var                                      | Value                                             |
 |----------------------------------------------|---------------------------------------------------|
-| APPLE_ID                                     | apple account email"                              |
-| APP_IDENTIFIER                               | ios com.blabla.blabla                             |
 | PLAY_APP_IDENTIFIER                          | android com.blablabla.bla                         |
-| ITC_TEAM_ID                                  | documented in fastlane                            |
-| TEAM_ID                                      | documented in fastlane                            |
-| MATCH_GIT                                    | github SSH URI for fastlane match                 |
-| MATCH_PASSWORD                               | documented in fastlane                            |
-| FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD | app specific password for fastlane                |
-| FASTLANE_USER                                | documented in fastlane                            |
-| FASTLANE_PASSWORD                            | documented in fastlane                            |
-| CONNECT_KEY                                  | app store connect .p8 file contents               |
+| CONNECT_KEY                                  | app store connect .p8 file contents (Admin role)  |
 | CONNECT_KEY_ID                               | app store connect key id                          |
 | CONNECT_ISSUER_ID                            | app store connect key issuer id                   |
 | GOOGLE_PLAY_JSON_CONTENT                     | base64 encoded json keys for google play fastlane |
 | KEYSTORE                                     | base64 encoded keystore.jks                       |
 | KEY_PROPERTIES                               | key.properties seen above                         |
-| SSH_PRIVATE_KEY                              | for github access                                 |
 | SENTRY_DSN                                   | for sentry logging                                |
 
 For local deployment, populate the following `.env` files:
