@@ -71,6 +71,9 @@ struct RecordButton: View {
       }
     }
     .animation(.bouncy(duration: 0.15), value: state)
+    .onChange(of: state) { _, new in
+      if new == .recording { app.audio.markRecordingShown() }
+    }
     .animation(.easeOut(duration: 0.1), value: inCancelZone)
     .overlay {
       PressSurface(handlers: .init(began: pressBegan, moved: pressMoved, ended: pressEnded))

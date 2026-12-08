@@ -8,44 +8,56 @@ enum PlayerState: Equatable {
   case notLoaded, noPermission, notReady, error, ready, playing, recording, recordingContinuously
 }
 
-/// Owns the audio session, the recorder and the player. Everything runs on the main actor.
+/// Owns the audio session, the recorder and the player. State lives on the main actor; anything
+/// that touches audio hardware (session activation, engine start/stop, file open) runs on a
+/// serial audio queue so the main thread never blocks on it.
 ///
-/// Start latency, done the way the Flutter app did it (no always-hot mic):
+/// Start latency, without an always-hot mic:
 /// - the session category is set once at launch; each recording only activates it;
 /// - right after launch a throwaway 200 ms recording primes the input unit, the AAC encoder and
-///   the sample-rate converter, so the first real press doesn't pay those one-time costs;
-/// - the engine object is kept between recordings (not recreated), and capture starts on
-///   touch-down; anything captured before the file opens is kept via the recorder's pre-roll;
-/// - the session is deactivated as soon as a recording ends, like the original.
+///   the sample-rate converter (the Flutter app's "dummy recording");
+/// - on touch-down the UI flips to "recording" immediately and the audio start is queued; the
+///   recorder's pre-roll keeps everything from the moment the mic comes up;
+/// - the engine object is reused between recordings; the session is deactivated as soon as a
+///   recording ends, like the original.
 @MainActor
 @Observable
 final class AudioController {
   private(set) var state: PlayerState = .notLoaded
-  private let recorder = EngineRecorder()
+  private let audioQueue = DispatchQueue(label: "com.dv.voiceliner2.audio", qos: .userInteractive)
+  private let recorder: EngineRecorder
   private var player: AVAudioPlayer?
   private var playbackDelegate: PlaybackDelegate?
   private var configured = false
   private var primed = false
   private var primeTask: Task<Void, Never>?
   private var releaseTask: Task<Void, Never>?
+  private var startGeneration = 0
   private var observers: [NSObjectProtocol] = []
 
   var isRecording: Bool { state == .recording || state == .recordingContinuously }
 
-  /// How long the last recording took to get going, measured from the finger touching the bar.
+  /// How the last recording got going, measured from the finger touching the bar.
   struct StartTiming: Equatable {
-    /// Touch-down until the app's handler ran (touch delivery / gesture arbitration).
+    /// Touch-down until the app's handler ran (touch delivery).
     var toHandler: TimeInterval
-    /// Touch-down until startRecording returned and the UI switched to "recording".
-    var toRecordingState: TimeInterval
-    /// Touch-down until the first captured mic sample (nil if it hadn't arrived).
+    /// Touch-down until SwiftUI applied the "recording" state.
+    var toRecordingShown: TimeInterval?
+    /// Touch-down until the first captured mic sample.
     var toFirstSample: TimeInterval?
-    var engineWasRunning: Bool
+    /// Audio session activation and engine start, as measured on the audio queue.
+    var session: TimeInterval?
+    var engine: TimeInterval?
+    var engineWasRunning = false
   }
   private(set) var lastStart: StartTiming?
-  private var pendingTouchUptime: TimeInterval?
+  private var touchUptime: TimeInterval?
 
   init() {
+    recorder = EngineRecorder(queue: audioQueue)
+    recorder.onFirstBuffer = { [weak self] uptime in
+      Task { @MainActor in self?.firstBuffer(at: uptime) }
+    }
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(
       forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
@@ -102,18 +114,16 @@ final class AudioController {
     guard configured, !primed, state == .ready else { return }
     primed = true
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("prime.m4a")
-    let t0 = ContinuousClock.now
-    do {
-      try activateSession()
-      try recorder.startEngine()
-      try recorder.beginRecording(to: url)
-      log.info("prime start took \(String(describing: ContinuousClock.now - t0), privacy: .public)")
-    } catch {
-      log.error("prime failed: \(String(describing: error))")
-      _ = recorder.endRecording()
-      recorder.stopEngine()
-      releaseSession(after: .zero)
-      return
+    let rec = recorder
+    audioQueue.async {
+      do {
+        try AVAudioSession.sharedInstance().setActive(true)
+        try rec.startEngine()
+        try rec.beginRecording(to: url)
+      } catch {
+        log.error("prime failed: \(String(describing: error))")
+        _ = rec.endRecording()
+      }
     }
     primeTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(200))
@@ -126,70 +136,97 @@ final class AudioController {
   private func finishPrime() {
     guard primeTask != nil else { return }
     primeTask = nil
-    _ = recorder.endRecording()
-    guard !isRecording else { return }
-    recorder.stopEngine()
-    releaseSession(after: .zero)
+    let rec = recorder
+    audioQueue.async { _ = rec.endRecording() }
+    if !isRecording { releaseSession(after: .zero) }
   }
 
   // MARK: Recording
 
-  /// Starts recording to `url`. Returns false if the recorder couldn't start.
+  /// Flips to `.recording` right away and starts the mic on the audio queue. `onFailure` runs if
+  /// the mic can't start (the caller should drop its pending note). Returns false only if a
+  /// recording can't be attempted at all.
   @discardableResult
-  func startRecording(to url: URL, touchUptime: TimeInterval? = nil) -> Bool {
+  func startRecording(to url: URL, touchUptime touch: TimeInterval? = nil,
+                      onFailure: @escaping @MainActor () -> Void = {}) -> Bool {
     let handlerUptime = ProcessInfo.processInfo.systemUptime
     guard configured, !isRecording else { return false }
-    if primeTask != nil {
-      // Pressed during the launch warm-up: drop the throwaway file, reuse the running engine.
-      primeTask?.cancel()
-      primeTask = nil
-      _ = recorder.endRecording()
-    }
     stopPlaying(release: false)
-    let t0 = ContinuousClock.now
-    let wasRunning = recorder.isEngineRunning
-    do {
-      try activateSession()
-      let t1 = ContinuousClock.now
-      try recorder.startEngine()
-      let t2 = ContinuousClock.now
-      try recorder.beginRecording(to: url)
-      state = .recording
-      if let touchUptime {
-        lastStart = StartTiming(
-          toHandler: handlerUptime - touchUptime,
-          toRecordingState: ProcessInfo.processInfo.systemUptime - touchUptime,
-          toFirstSample: nil, engineWasRunning: wasRunning)
-        pendingTouchUptime = touchUptime
-        Task { [weak self] in
-          try? await Task.sleep(for: .milliseconds(600))
-          self?.fillFirstSample()
+    releaseTask?.cancel()
+    releaseTask = nil
+    let endPrime = primeTask != nil
+    primeTask?.cancel()
+    primeTask = nil
+
+    startGeneration += 1
+    let gen = startGeneration
+    touchUptime = touch
+    lastStart = touch.map { StartTiming(toHandler: handlerUptime - $0) }
+    state = .recording
+
+    let rec = recorder
+    audioQueue.async { [weak self] in
+      if endPrime { _ = rec.endRecording() }  // pressed during the launch warm-up
+      let t0 = ProcessInfo.processInfo.systemUptime
+      do {
+        try AVAudioSession.sharedInstance().setActive(true)
+        let t1 = ProcessInfo.processInfo.systemUptime
+        let wasRunning = rec.isEngineRunning
+        try rec.startEngine()
+        let t2 = ProcessInfo.processInfo.systemUptime
+        try rec.beginRecording(to: url)
+        Task { @MainActor in
+          self?.startSucceeded(gen, session: t1 - t0, engine: t2 - t1, wasRunning: wasRunning)
         }
+      } catch {
+        log.error("record failed: \(String(describing: error))")
+        _ = rec.endRecording()
+        rec.stopEngine()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Task { @MainActor in self?.startFailed(gen, onFailure: onFailure) }
       }
-      let mode = wasRunning ? "running" : "cold"
-      let timing = "session \(t1 - t0), engine \(t2 - t1), file \(ContinuousClock.now - t2)"
-      log.info("record start (\(mode, privacy: .public)): \(timing, privacy: .public)")
-      return true
-    } catch {
-      log.error("record failed: \(String(describing: error))")
-      Toaster.shared.show("Couldn't start recording")
-      _ = recorder.endRecording()
-      recorder.stopEngine()
-      releaseSession(after: .zero)
-      return false
     }
+    return true
   }
 
-  private func fillFirstSample() {
-    guard let touch = pendingTouchUptime, var t = lastStart else { return }
-    pendingTouchUptime = nil
-    // With the engine already running (pressed during the launch warm-up) the first sample
-    // predates the touch; pre-roll covers it, so report zero.
-    t.toFirstSample = recorder.firstSampleUptime.map { max($0 - touch, 0) }
+  private func startSucceeded(_ gen: Int, session: TimeInterval, engine: TimeInterval, wasRunning: Bool) {
+    guard gen == startGeneration, var t = lastStart else { return }
+    t.session = session
+    t.engine = engine
+    t.engineWasRunning = wasRunning
+    // Already capturing (warm-up still running): pre-roll covers the press, so the mic was live.
+    if wasRunning, t.toFirstSample == nil { t.toFirstSample = 0 }
     lastStart = t
-    let ms = { (s: TimeInterval?) in s.map { "\(Int(($0 * 1000).rounded())) ms" } ?? "n/a" }
-    let line = "touch→handler \(ms(t.toHandler)), touch→recording \(ms(t.toRecordingState)), "
-      + "touch→first sample \(ms(t.toFirstSample))"
+    logStart()
+  }
+
+  private func startFailed(_ gen: Int, onFailure: @MainActor () -> Void) {
+    guard gen == startGeneration, isRecording else { return }
+    state = configured ? .ready : state
+    Toaster.shared.show("Couldn't start recording")
+    onFailure()
+  }
+
+  private func firstBuffer(at uptime: TimeInterval) {
+    guard isRecording, let touch = touchUptime, var t = lastStart, t.toFirstSample == nil else { return }
+    t.toFirstSample = max(uptime - touch, 0)
+    lastStart = t
+    logStart()
+  }
+
+  /// Called by the record bar once SwiftUI has applied the "recording" state.
+  func markRecordingShown() {
+    guard let touch = touchUptime, var t = lastStart, t.toRecordingShown == nil else { return }
+    t.toRecordingShown = ProcessInfo.processInfo.systemUptime - touch
+    lastStart = t
+  }
+
+  private func logStart() {
+    guard let t = lastStart, t.toFirstSample != nil, t.engine != nil else { return }
+    let ms = { (s: TimeInterval?) in s.map { "\(Int(($0 * 1000).rounded()))ms" } ?? "n/a" }
+    let line = "touch→app \(ms(t.toHandler)), →shown \(ms(t.toRecordingShown)), "
+      + "→mic \(ms(t.toFirstSample)); session \(ms(t.session)), engine \(ms(t.engine))"
+      + (t.engineWasRunning ? " (engine was running)" : "")
     log.info("\(line, privacy: .public)")
   }
 
@@ -200,12 +237,17 @@ final class AudioController {
     if state == .recording { state = .recordingContinuously }
   }
 
-  /// Stops and returns the recorded duration.
+  /// Stops and returns the recorded duration. Waits for a start still in flight on the audio
+  /// queue, so the file is always finalized.
   @discardableResult
   func stopRecording() -> TimeInterval {
-    let duration = recorder.endRecording()
+    let rec = recorder
+    let duration = audioQueue.sync { () -> TimeInterval in
+      let d = rec.endRecording()
+      rec.stopEngine()
+      return d
+    }
     if configured { state = .ready }
-    recorder.stopEngine()
     releaseSession(after: .zero)
     return duration
   }
@@ -215,8 +257,10 @@ final class AudioController {
   func play(url: URL, onDone: @escaping @MainActor () -> Void) {
     guard !isRecording else { return }
     stopPlaying(release: false)
+    releaseTask?.cancel()
+    releaseTask = nil
     do {
-      try activateSession()
+      try audioQueue.sync { try AVAudioSession.sharedInstance().setActive(true) }
       let p = try AVAudioPlayer(contentsOf: url)
       let delegate = PlaybackDelegate { [weak self] in
         Task { @MainActor in
@@ -252,12 +296,6 @@ final class AudioController {
 
   // MARK: Session
 
-  private func activateSession() throws {
-    releaseTask?.cancel()
-    releaseTask = nil
-    try AVAudioSession.sharedInstance().setActive(true)
-  }
-
   /// Deactivates the session (letting other apps' audio resume) unless something still needs it.
   private func releaseSession(after delay: Duration) {
     releaseTask?.cancel()
@@ -265,14 +303,18 @@ final class AudioController {
       if delay > .zero { try? await Task.sleep(for: delay) }
       guard let self, !Task.isCancelled else { return }
       guard !self.isRecording, self.state != .playing, self.primeTask == nil else { return }
-      self.recorder.stopEngine()
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      let rec = self.recorder
+      self.audioQueue.async {
+        rec.stopEngine()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
     }
   }
 
   private func interruptionBegan() {
     if primeTask != nil { finishPrime() }
-    recorder.stopEngine()
+    let rec = recorder
+    audioQueue.async { rec.stopEngine() }
   }
 
   private func mediaReset() {

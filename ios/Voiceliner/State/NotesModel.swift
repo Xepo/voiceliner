@@ -137,8 +137,12 @@ final class NotesModel {
       parent = last.parentNoteId
     }
     let note = Note(id: id, outlineId: outlineId, parentNoteId: parent, filePath: "\(id).m4a")
-    Haptics.impact()  // before the audio spin-up so the press feels instant even when cold
-    guard audio.startRecording(to: db.recordingURL(note.filePath!), touchUptime: touchUptime) else { return }
+    Haptics.impact()
+    // Returns immediately; the mic comes up on the audio queue.
+    let started = audio.startRecording(to: db.recordingURL(note.filePath!), touchUptime: touchUptime) {
+      [weak self] in self?.recordingFailedToStart(id)
+    }
+    guard started else { return }
     recordingNote = note
     currentlyPlayingOrRecordingId = id
     startLiveTranscription()
@@ -174,6 +178,14 @@ final class NotesModel {
     let text = liveTranscript
     liveTranscript = ""
     return text
+  }
+
+  private func recordingFailedToStart(_ id: String) {
+    guard let note = recordingNote, note.id == id else { return }
+    _ = stopLiveTranscription()
+    recordingNote = nil
+    currentlyPlayingOrRecordingId = nil
+    if let file = note.filePath { try? FileManager.default.removeItem(at: db.recordingURL(file)) }
   }
 
   func setContinuousRecording() { audio.setContinuousRecording() }
