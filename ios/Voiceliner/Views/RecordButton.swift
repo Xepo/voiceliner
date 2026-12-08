@@ -72,8 +72,9 @@ struct RecordButton: View {
     }
     .animation(.bouncy(duration: 0.15), value: state)
     .animation(.easeOut(duration: 0.1), value: inCancelZone)
-    .contentShape(Rectangle())
-    .gesture(pressGesture)
+    .overlay {
+      PressSurface(handlers: .init(began: pressBegan, moved: pressMoved, ended: pressEnded))
+    }
     .opacity(visible ? 1 : 0)
     .allowsHitTesting(visible)
     .animation(.easeOut(duration: 0.1), value: visible)
@@ -81,45 +82,44 @@ struct RecordButton: View {
     .accessibilityAddTraits(.isButton)
   }
 
-  private var pressGesture: some Gesture {
-    DragGesture(minimumDistance: 0, coordinateSpace: .global)
-      .onChanged { v in
-        if pressStart == nil {
-          // Touch down.
-          pressStart = Date()
-          moved = false
-          wasContinuousAtPress = state == .recordingContinuously
-          if state == .ready { model.startRecording() }
-        }
-        translation = v.translation
-        if hypot(v.translation.width, v.translation.height) > 10 { moved = true }
-        let width = containerSize.width > 0 ? containerSize.width : 400
-        inCancelZone = app.audio.isRecording && abs(v.translation.width) > width * 0.33
-      }
-      .onEnded { v in
-        let held = Date().timeIntervalSince(pressStart ?? Date())
-        let isTap = !moved && held < Self.holdThreshold
-        let cancel = inCancelZone
-        pressStart = nil
-        translation = .zero
-        inCancelZone = false
+  private func pressBegan(_ uptime: TimeInterval) {
+    pressStart = Date()
+    moved = false
+    translation = .zero
+    wasContinuousAtPress = state == .recordingContinuously
+    if state == .ready { model.startRecording(touchUptime: uptime) }
+  }
 
-        if isTap {
-          if wasContinuousAtPress {
-            model.stopRecording(color: 0)
-          } else if state == .recording {
-            model.setContinuousRecording()
-          }
-          return
-        }
-        guard app.audio.isRecording else { return }
-        if cancel {
-          model.cancelRecording()
-        } else {
-          let h = max(containerSize.height, 1)
-          let magnitude = max(Int(-v.translation.height / h * 100), 0)
-          model.stopRecording(color: magnitude)
-        }
+  private func pressMoved(_ t: CGSize) {
+    translation = t
+    if hypot(t.width, t.height) > 10 { moved = true }
+    let width = containerSize.width > 0 ? containerSize.width : 400
+    inCancelZone = app.audio.isRecording && abs(t.width) > width * 0.33
+  }
+
+  private func pressEnded(_ t: CGSize) {
+    let held = Date().timeIntervalSince(pressStart ?? Date())
+    let isTap = !moved && held < Self.holdThreshold
+    let cancel = inCancelZone
+    pressStart = nil
+    translation = .zero
+    inCancelZone = false
+
+    if isTap {
+      if wasContinuousAtPress {
+        model.stopRecording(color: 0)
+      } else if state == .recording {
+        model.setContinuousRecording()
       }
+      return
+    }
+    guard app.audio.isRecording else { return }
+    if cancel {
+      model.cancelRecording()
+    } else {
+      let h = max(containerSize.height, 1)
+      let magnitude = max(Int(-t.height / h * 100), 0)
+      model.stopRecording(color: magnitude)
+    }
   }
 }

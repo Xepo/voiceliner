@@ -32,6 +32,19 @@ final class AudioController {
 
   var isRecording: Bool { state == .recording || state == .recordingContinuously }
 
+  /// How long the last recording took to get going, measured from the finger touching the bar.
+  struct StartTiming: Equatable {
+    /// Touch-down until the app's handler ran (touch delivery / gesture arbitration).
+    var toHandler: TimeInterval
+    /// Touch-down until startRecording returned and the UI switched to "recording".
+    var toRecordingState: TimeInterval
+    /// Touch-down until the first captured mic sample (nil if it hadn't arrived).
+    var toFirstSample: TimeInterval?
+    var engineWasRunning: Bool
+  }
+  private(set) var lastStart: StartTiming?
+  private var pendingTouchUptime: TimeInterval?
+
   init() {
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(
@@ -123,7 +136,8 @@ final class AudioController {
 
   /// Starts recording to `url`. Returns false if the recorder couldn't start.
   @discardableResult
-  func startRecording(to url: URL) -> Bool {
+  func startRecording(to url: URL, touchUptime: TimeInterval? = nil) -> Bool {
+    let handlerUptime = ProcessInfo.processInfo.systemUptime
     guard configured, !isRecording else { return false }
     if primeTask != nil {
       // Pressed during the launch warm-up: drop the throwaway file, reuse the running engine.
@@ -141,6 +155,17 @@ final class AudioController {
       let t2 = ContinuousClock.now
       try recorder.beginRecording(to: url)
       state = .recording
+      if let touchUptime {
+        lastStart = StartTiming(
+          toHandler: handlerUptime - touchUptime,
+          toRecordingState: ProcessInfo.processInfo.systemUptime - touchUptime,
+          toFirstSample: nil, engineWasRunning: wasRunning)
+        pendingTouchUptime = touchUptime
+        Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(600))
+          self?.fillFirstSample()
+        }
+      }
       let mode = wasRunning ? "running" : "cold"
       let timing = "session \(t1 - t0), engine \(t2 - t1), file \(ContinuousClock.now - t2)"
       log.info("record start (\(mode, privacy: .public)): \(timing, privacy: .public)")
@@ -153,6 +178,19 @@ final class AudioController {
       releaseSession(after: .zero)
       return false
     }
+  }
+
+  private func fillFirstSample() {
+    guard let touch = pendingTouchUptime, var t = lastStart else { return }
+    pendingTouchUptime = nil
+    // With the engine already running (pressed during the launch warm-up) the first sample
+    // predates the touch; pre-roll covers it, so report zero.
+    t.toFirstSample = recorder.firstSampleUptime.map { max($0 - touch, 0) }
+    lastStart = t
+    let ms = { (s: TimeInterval?) in s.map { "\(Int(($0 * 1000).rounded())) ms" } ?? "n/a" }
+    let line = "touch→handler \(ms(t.toHandler)), touch→recording \(ms(t.toRecordingState)), "
+      + "touch→first sample \(ms(t.toFirstSample))"
+    log.info("\(line, privacy: .public)")
   }
 
   /// 16 kHz mono samples of the recording in progress (empty when not recording).

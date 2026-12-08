@@ -29,6 +29,7 @@ final class EngineRecorder {
   private var samples: [Float] = []
   private var framesWritten: AVAudioFramePosition = 0
   private var inputSampleRate: Double = 44_100
+  private var firstBufferUptime: TimeInterval?
   private var configObserver: NSObjectProtocol?
 
   init() { observe(engine) }
@@ -71,10 +72,11 @@ final class EngineRecorder {
     inputSampleRate = format.sampleRate
     preroll.removeAll()
     prerollFrames = 0
+    firstBufferUptime = nil
     lock.unlock()
     tapFormat = format
-    engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-      self?.handle(buffer)
+    engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
+      self?.handle(buffer, at: when)
     }
     engine.prepare()
     do {
@@ -139,9 +141,22 @@ final class EngineRecorder {
 
   // MARK: Private
 
-  private func handle(_ buffer: AVAudioPCMBuffer) {
+  /// When the first sample since the engine last started was captured (systemUptime clock), if
+  /// it has arrived yet.
+  var firstSampleUptime: TimeInterval? {
     lock.lock()
     defer { lock.unlock() }
+    return firstBufferUptime
+  }
+
+  private func handle(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime) {
+    lock.lock()
+    defer { lock.unlock() }
+    if firstBufferUptime == nil {
+      // Host time and systemUptime are both mach_absolute_time based.
+      firstBufferUptime = when.isHostTimeValid
+        ? AVAudioTime.seconds(forHostTime: when.hostTime) : ProcessInfo.processInfo.systemUptime
+    }
     if recording {
       writeLocked(buffer)
       return

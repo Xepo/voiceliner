@@ -127,7 +127,8 @@ final class NotesModel {
     attachLocation(note.id)
   }
 
-  func startRecording() {
+  /// `touchUptime`: when the finger landed (systemUptime clock), for the start-latency readout.
+  func startRecording(touchUptime: TimeInterval? = nil) {
     guard currentlyPlayingOrRecordingId == nil, audio.state == .ready else { return }
     let id = UUID().uuidString.lowercased()
     // A follow-up recorded within 2 minutes of the last note joins it as a sibling.
@@ -137,7 +138,7 @@ final class NotesModel {
     }
     let note = Note(id: id, outlineId: outlineId, parentNoteId: parent, filePath: "\(id).m4a")
     Haptics.impact()  // before the audio spin-up so the press feels instant even when cold
-    guard audio.startRecording(to: db.recordingURL(note.filePath!)) else { return }
+    guard audio.startRecording(to: db.recordingURL(note.filePath!), touchUptime: touchUptime) else { return }
     recordingNote = note
     currentlyPlayingOrRecordingId = id
     startLiveTranscription()
