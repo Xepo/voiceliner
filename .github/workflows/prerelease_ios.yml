@@ -29,21 +29,11 @@ jobs:
           bundler-cache: true
           working-directory: ios
 
-      - name: Setup flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      # .env is a bundled asset, so it must exist before anything builds.
-      - name: Write .env
-        run: echo "SENTRY_DSN='${{ secrets.SENTRY_DSN }}'" > .env
-
-      - name: Flutter pub get
-        run: flutter pub get
-
-      # The lane runs `flutter build ios --config-only` (with a fresh build number),
-      # `pod install`, then a single signed Xcode build + TestFlight upload.
+      # The lane generates the Xcode project, then does a single signed build (with a fresh build
+      # number) + TestFlight upload.
       - name: Deploy to TestFlight
         working-directory: ios
         run: bundle exec fastlane beta_ci

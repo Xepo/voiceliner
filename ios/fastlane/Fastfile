@@ -28,10 +28,7 @@ platform :ios do
 
     # TestFlight rejects duplicate build numbers, so always go one past the latest upload.
     build_number = latest_testflight_build_number(api_key: api_key, initial_build_number: 0) + 1
-    Dir.chdir("../..") do
-      sh("flutter", "build", "ios", "--release", "--config-only", "--build-number=#{build_number}")
-    end
-    Dir.chdir("..") { sh("pod", "install") }
+    Dir.chdir("..") { sh("xcodegen", "generate") }
 
     signing_args = [
       "-allowProvisioningUpdates",
@@ -41,10 +38,10 @@ platform :ios do
     ].join(" ")
 
     build_app(
-      workspace: "Runner.xcworkspace",
-      scheme: "Runner",
+      project: "Voiceliner.xcodeproj",
+      scheme: "Voiceliner",
       export_method: "app-store",
-      xcargs: "#{signing_args} DEVELOPMENT_TEAM=#{CredentialsManager::AppfileConfig.try_fetch_value(:team_id)} CODE_SIGN_STYLE=Automatic",
+      xcargs: "#{signing_args} DEVELOPMENT_TEAM=#{CredentialsManager::AppfileConfig.try_fetch_value(:team_id)} CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=#{build_number}",
       export_xcargs: signing_args,
       export_options: { signingStyle: "automatic", teamID: CredentialsManager::AppfileConfig.try_fetch_value(:team_id) },
     )
@@ -57,7 +54,7 @@ platform :ios do
   desc "Push a new beta build to TestFlight on CI"
   lane :beta_local do
     # automatic signing: let xcodebuild create/refresh the distribution profile
-    build_app(workspace: "Runner.xcworkspace", scheme: "Runner", xcargs: "-allowProvisioningUpdates")
+    build_app(project: "Voiceliner.xcodeproj", scheme: "Voiceliner", xcargs: "-allowProvisioningUpdates")
     api_key = app_store_connect_api_key(
         key_id: ENV["CONNECT_KEY_ID"],
         issuer_id: ENV["CONNECT_ISSUER_ID"],

@@ -1,0 +1,443 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// One outline's notes, in display order. `notes` is the single source of truth; each mutation
+/// persists only the rows whose position/parent actually changed.
+@MainActor
+@Observable
+final class NotesModel {
+  let outlineId: String
+  private let app: AppModel
+  private var db: AppDatabase { app.db }
+  private var audio: AudioController { app.audio }
+
+  private(set) var notes: [Note] = [] { didSet { reindex() } }
+  private(set) var depthById: [String: Int] = [:]
+  private var indexById: [String: Int] = [:]
+  /// Last persisted (position, parent) per note.
+  private var persisted: [String: AppDatabase.Link] = [:]
+
+  var currentlyExpandedId: String?
+  private(set) var currentlyPlayingOrRecordingId: String?
+  private var recordingNote: Note?
+  private(set) var transcribingIds: Set<String> = []
+  /// Bumped when a note is appended at the bottom, so the list scrolls to it.
+  private(set) var scrollToBottomToken = 0
+
+  private var transcriptionChain: Task<Void, Never>?
+
+  init(outlineId: String, app: AppModel) {
+    self.outlineId = outlineId
+    self.app = app
+    notes = db.notes(outlineId: outlineId)
+    reindex()
+    for n in notes { persisted[n.id] = .init(position: n.storedPosition, parentNoteId: n.parentNoteId) }
+    // Interrupted recordings or gaps from deletes: normalize positions once.
+    persistLinks()
+    queuePendingTranscriptions()
+  }
+
+  // MARK: Derived
+
+  private func reindex() {
+    indexById = Dictionary(uniqueKeysWithValues: notes.enumerated().map { ($1.id, $0) })
+    var depths: [String: Int] = [:]
+    func depth(_ note: Note) -> Int {
+      if let d = depths[note.id] { return d }
+      var d = 0
+      var parent = note.parentNoteId
+      var seen: Set<String> = [note.id]
+      while let p = parent, d < 8, !seen.contains(p) {
+        d += 1
+        seen.insert(p)
+        parent = indexById[p].map { notes[$0].parentNoteId } ?? nil
+      }
+      depths[note.id] = d
+      return d
+    }
+    for n in notes { _ = depth(n) }
+    depthById = depths
+  }
+
+  func depth(of note: Note) -> Int { depthById[note.id] ?? 0 }
+  func index(of id: String) -> Int? { indexById[id] }
+  func note(_ id: String) -> Note? { indexById[id].map { notes[$0] } }
+
+  func visibleNotes(showCompleted: Bool) -> [Note] {
+    showCompleted ? notes : notes.filter { !$0.isComplete }
+  }
+
+  func isTranscribing(_ note: Note) -> Bool {
+    app.shouldTranscribe && !note.transcribed
+  }
+
+  // MARK: Persistence
+
+  private func persistLinks() {
+    var changes: [(id: String, link: AppDatabase.Link)] = []
+    for (i, n) in notes.enumerated() {
+      let link = AppDatabase.Link(position: i, parentNoteId: n.parentNoteId)
+      if persisted[n.id] != link {
+        changes.append((n.id, link))
+        persisted[n.id] = link
+      }
+    }
+    db.updateLinks(outlineId: outlineId, changes)
+  }
+
+  private func update(_ id: String, _ mutate: (inout Note) -> Void) {
+    guard let i = indexById[id] else { return }
+    mutate(&notes[i])
+    db.updateNote(notes[i])
+  }
+
+  // MARK: Creating
+
+  private func insertionParentAndIndex() -> (parent: String?, index: Int)? {
+    if let expandedId = currentlyExpandedId, let i = indexById[expandedId], !notes[i].isComplete {
+      return (expandedId, i + 1)
+    }
+    return nil
+  }
+
+  func createTextNote(_ text: String, color: Int) {
+    var note = Note(id: UUID().uuidString.lowercased(), outlineId: outlineId, transcript: text,
+                    transcribed: true, color: color)
+    let appendAtBottom: Bool
+    if let ins = insertionParentAndIndex() {
+      note.parentNoteId = ins.parent
+      notes.insert(note, at: ins.index)
+      appendAtBottom = false
+    } else {
+      notes.append(note)
+      appendAtBottom = true
+    }
+    let pos = indexById[note.id] ?? notes.count - 1
+    db.insertNote(note, position: pos)
+    persisted[note.id] = .init(position: pos, parentNoteId: note.parentNoteId)
+    persistLinks()
+    if appendAtBottom { scrollToBottomToken += 1 }
+    attachLocation(note.id)
+  }
+
+  func startRecording() {
+    guard currentlyPlayingOrRecordingId == nil, audio.state == .ready else { return }
+    let id = UUID().uuidString.lowercased()
+    // A follow-up recorded within 2 minutes of the last note joins it as a sibling.
+    var parent: String?
+    if let last = notes.last, Date().timeIntervalSince(last.dateCreated) < 120, !last.isComplete {
+      parent = last.parentNoteId
+    }
+    let note = Note(id: id, outlineId: outlineId, parentNoteId: parent, filePath: "\(id).m4a")
+    guard audio.startRecording(to: db.recordingURL(note.filePath!)) else { return }
+    Haptics.impact()
+    recordingNote = note
+    currentlyPlayingOrRecordingId = id
+  }
+
+  func setContinuousRecording() { audio.setContinuousRecording() }
+
+  func cancelRecording() {
+    guard let note = recordingNote else {
+      if audio.isRecording { audio.stopRecording() }
+      return
+    }
+    audio.stopRecording()
+    recordingNote = nil
+    currentlyPlayingOrRecordingId = nil
+    if let file = note.filePath { try? FileManager.default.removeItem(at: db.recordingURL(file)) }
+  }
+
+  func stopRecording(color: Int) {
+    guard var note = recordingNote else {
+      if audio.isRecording { audio.stopRecording() }
+      return
+    }
+    let duration = audio.stopRecording()
+    recordingNote = nil
+    currentlyPlayingOrRecordingId = nil
+    note.color = color
+    note.duration = duration
+    Haptics.impact()
+
+    var appendAtBottom = true
+    if let ins = insertionParentAndIndex() {
+      note.parentNoteId = ins.parent
+      notes.insert(note, at: ins.index)
+      appendAtBottom = false
+    } else {
+      notes.append(note)
+    }
+    let pos = indexById[note.id] ?? notes.count - 1
+    db.insertNote(note, position: pos)
+    persisted[note.id] = .init(position: pos, parentNoteId: note.parentNoteId)
+    persistLinks()
+    if appendAtBottom { scrollToBottomToken += 1 }
+    attachLocation(note.id)
+    if app.shouldTranscribe { enqueueTranscription(note.id) }
+  }
+
+  private func attachLocation(_ id: String) {
+    guard app.shouldLocate else { return }
+    Task {
+      guard let loc = await LocationProvider.shared.currentLocation() else { return }
+      update(id) {
+        $0.latitude = loc.coordinate.latitude
+        $0.longitude = loc.coordinate.longitude
+      }
+    }
+  }
+
+  // MARK: Transcription (serial, so the model only ever runs one file at a time)
+
+  private func queuePendingTranscriptions() {
+    guard app.shouldTranscribe else { return }
+    for n in notes where !n.transcribed && n.filePath != nil { enqueueTranscription(n.id) }
+  }
+
+  func retranscribe(_ note: Note) {
+    Toaster.shared.show("Re-transcribing...")
+    enqueueTranscription(note.id)
+  }
+
+  private func enqueueTranscription(_ id: String) {
+    let previous = transcriptionChain
+    transcribingIds.insert(id)
+    transcriptionChain = Task { [weak self] in
+      await previous?.value
+      await self?.transcribe(id)
+    }
+  }
+
+  private func transcribe(_ id: String) async {
+    defer { transcribingIds.remove(id) }
+    guard let note = self.note(id), let file = note.filePath else { return }
+    let url = db.recordingURL(file)
+    var text: String?
+    do {
+      text = try await ParakeetTranscriber.shared.transcribe(url: url, locale: app.locale)
+    } catch {
+      Toaster.shared.show("Could not get speech")
+    }
+    update(id) {
+      $0.transcribed = true
+      $0.transcript = (text?.isEmpty ?? true) ? nil : text
+    }
+  }
+
+  // MARK: Playback
+
+  func togglePlay(_ note: Note) {
+    if currentlyPlayingOrRecordingId != nil {
+      if !audio.isRecording {
+        audio.stopPlaying()
+        currentlyPlayingOrRecordingId = nil
+      }
+      return
+    }
+    guard let file = note.filePath else { return }
+    if let expanded = currentlyExpandedId, expanded != note.id { currentlyExpandedId = nil }
+    currentlyPlayingOrRecordingId = note.id
+    audio.play(url: db.recordingURL(file)) { [weak self] in
+      guard let self, self.currentlyPlayingOrRecordingId == note.id else { return }
+      self.currentlyPlayingOrRecordingId = nil
+    }
+  }
+
+  func stopAll() {
+    if audio.state == .recordingContinuously { stopRecording(color: 0) }
+    if audio.state == .playing {
+      audio.stopPlaying()
+      currentlyPlayingOrRecordingId = nil
+    }
+  }
+
+  // MARK: Editing
+
+  func toggleExpanded(_ note: Note) {
+    currentlyExpandedId = currentlyExpandedId == note.id ? nil : note.id
+  }
+
+  func setTranscript(_ note: Note, _ text: String) {
+    update(note.id) {
+      $0.transcript = text
+      $0.transcribed = true
+    }
+  }
+
+  func setColor(_ note: Note, _ color: Int) {
+    update(note.id) { $0.color = color }
+  }
+
+  /// Completing a note completes (or un-completes) its whole subtree.
+  func setComplete(_ note: Note, _ complete: Bool) {
+    for n in notes where n.id == note.id || isDescendant(n, of: note.id) {
+      update(n.id) { $0.isComplete = complete }
+      if complete && n.id != note.id && currentlyExpandedId == n.id { currentlyExpandedId = nil }
+    }
+  }
+
+  func isDescendant(_ candidate: Note, of ancestorId: String) -> Bool {
+    var parent = candidate.parentNoteId
+    var hops = 0
+    while let p = parent, hops < 16 {
+      if p == ancestorId { return true }
+      parent = note(p)?.parentNoteId
+      hops += 1
+    }
+    return false
+  }
+
+  func canIndent(_ note: Note) -> Bool { (indexById[note.id] ?? 0) > 0 }
+
+  /// Swipe right: become a child of the previous note (or of its parent, if it's nested).
+  func indent(_ note: Note) {
+    guard let i = indexById[note.id], i > 0 else { return }
+    let prev = notes[i - 1]
+    let newParent: String
+    if note.parentNoteId == nil {
+      newParent = prev.parentNoteId ?? prev.id
+    } else {
+      newParent = prev.id
+    }
+    guard newParent != note.id else { return }
+    Haptics.impact()
+    notes[i].parentNoteId = newParent
+    persistLinks()
+  }
+
+  /// Swipe left: move up one level; later siblings become this note's children's peers.
+  func outdent(_ note: Note) {
+    guard let i = indexById[note.id], i > 0 else { return }
+    Haptics.impact()
+    let oldParent = note.parentNoteId
+    let grandParent = oldParent.flatMap { self.note($0)?.parentNoteId }
+    var all = notes
+    for j in all.indices where j > i && all[j].parentNoteId == oldParent {
+      all[j].parentNoteId = grandParent
+    }
+    all[i].parentNoteId = grandParent
+    notes = all
+    persistLinks()
+  }
+
+  /// Drag-reorder. `source`/`destination` are indexes into the visible (possibly filtered) list.
+  func move(visible: [Note], from source: IndexSet, to destination: Int) {
+    guard let s = source.first, s < visible.count else { return }
+    let moving = visible[s]
+    guard let from = indexById[moving.id] else { return }
+    // "Insert before" index in the full list.
+    var to = destination < visible.count ? (indexById[visible[destination].id] ?? notes.count) : notes.count
+    if to == from || to == from + 1 { return }
+    Haptics.impact()
+    var all = notes
+    var note = all.remove(at: from)
+    if to > from { to -= 1 }
+    note.parentNoteId = nil
+    // Dropped above a nested note: join its level.
+    if to > 0, to < all.count, let p = all[to].parentNoteId, p != note.id { note.parentNoteId = p }
+    all.insert(note, at: to)
+    for j in all.indices where all[j].parentNoteId == note.id { all[j].parentNoteId = nil }
+    currentlyExpandedId = nil
+    notes = all
+    persistLinks()
+  }
+
+  func delete(_ note: Note) {
+    if currentlyExpandedId == note.id { currentlyExpandedId = nil }
+    if currentlyPlayingOrRecordingId == note.id {
+      audio.stopPlaying()
+      currentlyPlayingOrRecordingId = nil
+    }
+    if let file = note.filePath { try? FileManager.default.removeItem(at: db.recordingURL(file)) }
+    var all = notes
+    all.removeAll { $0.id == note.id }
+    for j in all.indices where all[j].parentNoteId == note.id { all[j].parentNoteId = note.parentNoteId }
+    notes = all
+    persisted[note.id] = nil
+    db.deleteNote(note.id)
+    persistLinks()
+  }
+
+  /// Moves a note and its descendants to the end of another outline.
+  func move(_ note: Note, toOutline target: String) {
+    if currentlyExpandedId == note.id { currentlyExpandedId = nil }
+    if currentlyPlayingOrRecordingId == note.id {
+      audio.stopPlaying()
+      currentlyPlayingOrRecordingId = nil
+    }
+    var group: [Note] = []
+    var rest: [Note] = []
+    for n in notes {
+      if n.id == note.id {
+        var root = n
+        root.parentNoteId = nil
+        group.append(root)
+      } else if isDescendant(n, of: note.id) {
+        group.append(n)
+      } else {
+        rest.append(n)
+      }
+    }
+    for n in group { persisted[n.id] = nil }
+    db.moveNotes(group, to: target)
+    notes = rest
+    persistLinks()
+    app.reloadOutlines()
+  }
+
+  // MARK: Export
+
+  struct ExportOptions {
+    var toFile = false
+    var includeCheckboxes = false
+    var includeDate = false
+    var exportAudio = false
+    var linkAudio = false
+  }
+
+  func exportItems(outline: Outline, options o: ExportOptions) -> ShareItems {
+    var contents = "# \(outline.name) \n"
+    for n in notes {
+      var line = "- "
+      if o.includeCheckboxes { line += n.isComplete ? "[x] " : "[ ] " }
+      if o.linkAudio, let file = n.filePath {
+        line += "[\(n.displayText)](./\(file))"
+      } else {
+        line += n.displayText
+      }
+      if o.includeDate && n.transcript != nil {
+        line += " (\(Formatters.shortDateTime.string(from: n.dateCreated)))"
+      }
+      contents += String(repeating: " ", count: 4 * depth(of: n)) + line + "\n"
+    }
+    guard o.toFile else { return ShareItems(items: [contents], subject: outline.name) }
+    let safeName = outline.name.replacingOccurrences(of: "/", with: "-")
+    let md = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).md")
+    try? contents.write(to: md, atomically: true, encoding: .utf8)
+    var items: [Any] = [md]
+    if o.exportAudio {
+      for file in notes.compactMap(\.filePath) {
+        let url = db.recordingURL(file)
+        if FileManager.default.fileExists(atPath: url.path) { items.append(url) }
+      }
+    }
+    return ShareItems(items: items, subject: outline.name)
+  }
+
+  func shareItems(for note: Note) -> ShareItems {
+    if let file = note.filePath {
+      let url = db.recordingURL(file)
+      return ShareItems(items: [note.displayText, url], subject: note.displayText)
+    }
+    return ShareItems(items: [note.displayText])
+  }
+
+  func mapsURL(for note: Note) -> URL? {
+    guard let lat = note.latitude, let lng = note.longitude else { return nil }
+    var c = URLComponents(string: "https://maps.apple.com/")!
+    c.queryItems = [.init(name: "ll", value: "\(lat),\(lng)"), .init(name: "q", value: note.displayText)]
+    return c.url
+  }
+}
