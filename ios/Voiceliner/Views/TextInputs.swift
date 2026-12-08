@@ -15,7 +15,7 @@ struct FocusTextField: UIViewRepresentable {
     let tf = AutoFocusTextField()
     tf.placeholder = placeholder
     tf.text = text
-    tf.font = .preferredFont(forTextStyle: .body)
+    tf.font = .work(.regular, size: 17)
     tf.adjustsFontForContentSizeCategory = true
     tf.autocapitalizationType = capitalization
     tf.autocorrectionType = .yes
@@ -73,7 +73,7 @@ struct FocusTextView: UIViewRepresentable {
   func makeUIView(context: Context) -> AutoFocusTextView {
     let tv = AutoFocusTextView()
     tv.text = text
-    tv.font = .preferredFont(forTextStyle: .body)
+    tv.font = .work(.regular, size: 17)
     tv.adjustsFontForContentSizeCategory = true
     tv.autocapitalizationType = .sentences
     tv.backgroundColor = .clear
