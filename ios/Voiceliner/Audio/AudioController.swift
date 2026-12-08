@@ -15,7 +15,7 @@ enum PlayerState: Equatable {
 @Observable
 final class AudioController {
   private(set) var state: PlayerState = .notLoaded
-  private var recorder: AVAudioRecorder?
+  private var recorder: EngineRecorder?
   private var player: AVAudioPlayer?
   private var playbackDelegate: PlaybackDelegate?
   private var configured = false
@@ -66,26 +66,21 @@ final class AudioController {
     stopPlaying()
     do {
       try AVAudioSession.sharedInstance().setActive(true)
-      let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatMPEG4AAC,
-        AVSampleRateKey: 44_100,
-        AVNumberOfChannelsKey: 1,
-        AVEncoderBitRateKey: 128_000,
-      ]
-      let rec = try AVAudioRecorder(url: url, settings: settings)
-      guard rec.record() else {
-        log.error("recorder refused to start")
-        return false
-      }
+      let rec = EngineRecorder()
+      try rec.start(writingTo: url)
       recorder = rec
       state = .recording
       return true
     } catch {
       log.error("record failed: \(String(describing: error))")
       Toaster.shared.show("Couldn't start recording")
+      deactivateSession()
       return false
     }
   }
+
+  /// 16 kHz mono samples of the recording in progress (empty when not recording).
+  func liveSamples() -> [Float] { recorder?.snapshot() ?? [] }
 
   func setContinuousRecording() {
     if state == .recording { state = .recordingContinuously }
@@ -94,8 +89,7 @@ final class AudioController {
   /// Stops and returns the recorded duration.
   @discardableResult
   func stopRecording() -> TimeInterval {
-    let duration = recorder?.currentTime ?? 0
-    recorder?.stop()
+    let duration = recorder?.stop() ?? 0
     recorder = nil
     state = configured ? .ready : state
     deactivateSession()

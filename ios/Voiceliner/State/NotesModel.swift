@@ -27,6 +27,12 @@ final class NotesModel {
 
   private var transcriptionChain: Task<Void, Never>?
 
+  /// Live preview of the recording in progress.
+  private(set) var liveTranscript = ""
+  /// Last live preview of a just-stopped recording, shown until the full-file pass lands.
+  private(set) var provisional: [String: String] = [:]
+  private var liveTask: Task<Void, Never>?
+
   init(outlineId: String, app: AppModel) {
     self.outlineId = outlineId
     self.app = app
@@ -134,6 +140,39 @@ final class NotesModel {
     Haptics.impact()
     recordingNote = note
     currentlyPlayingOrRecordingId = id
+    startLiveTranscription()
+  }
+
+  /// While recording, re-transcribes the audio so far every ~1.2 s (Parakeet runs far faster than
+  /// realtime on the Neural Engine). Only runs once the model is loaded; never triggers a download.
+  private func startLiveTranscription() {
+    liveTask?.cancel()
+    liveTranscript = ""
+    guard app.shouldTranscribe else { return }
+    let minSamples = Int(EngineRecorder.asrSampleRate * 0.6)
+    let maxSamples = Int(EngineRecorder.asrSampleRate * 120)
+    liveTask = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard let self, !Task.isCancelled, self.audio.isRecording else { return }
+        guard await ParakeetTranscriber.shared.isLoaded else { continue }
+        var samples = self.audio.liveSamples()
+        guard samples.count >= minSamples else { continue }
+        if samples.count > maxSamples { samples = Array(samples.suffix(maxSamples)) }
+        let text = try? await ParakeetTranscriber.shared.transcribe(samples: samples, locale: self.app.locale)
+        if let text, !text.isEmpty, !Task.isCancelled, self.audio.isRecording {
+          self.liveTranscript = text
+        }
+      }
+    }
+  }
+
+  private func stopLiveTranscription() -> String {
+    liveTask?.cancel()
+    liveTask = nil
+    let text = liveTranscript
+    liveTranscript = ""
+    return text
   }
 
   func setContinuousRecording() { audio.setContinuousRecording() }
@@ -144,6 +183,7 @@ final class NotesModel {
       return
     }
     audio.stopRecording()
+    _ = stopLiveTranscription()
     recordingNote = nil
     currentlyPlayingOrRecordingId = nil
     if let file = note.filePath { try? FileManager.default.removeItem(at: db.recordingURL(file)) }
@@ -155,6 +195,8 @@ final class NotesModel {
       return
     }
     let duration = audio.stopRecording()
+    let preview = stopLiveTranscription()
+    if !preview.isEmpty { provisional[note.id] = preview }
     recordingNote = nil
     currentlyPlayingOrRecordingId = nil
     note.color = color
@@ -222,8 +264,9 @@ final class NotesModel {
     }
     update(id) {
       $0.transcribed = true
-      $0.transcript = (text?.isEmpty ?? true) ? nil : text
+      $0.transcript = (text?.isEmpty ?? true) ? provisional[id] : text
     }
+    provisional[id] = nil
   }
 
   // MARK: Playback

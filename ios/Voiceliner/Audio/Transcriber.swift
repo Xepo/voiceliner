@@ -15,6 +15,11 @@ actor ParakeetTranscriber {
 
   private var manager: AsrManager?
   private var loading: Task<AsrManager, Error>?
+  /// Tail of the serial job chain: the model only ever decodes one file at a time.
+  private var tail: Task<Void, Never>?
+
+  /// True once the model is loaded (live transcription only runs then; it never triggers a download).
+  var isLoaded: Bool { manager != nil }
 
   var modelsOnDisk: Bool {
     AsrModels.modelsExist(
@@ -48,6 +53,23 @@ actor ParakeetTranscriber {
   }
 
   func transcribe(url: URL, locale: String) async throws -> String {
+    let previous = tail
+    let job = Task { () async throws -> String in
+      await previous?.value
+      return try await self.decode(url: url, locale: locale)
+    }
+    tail = Task { _ = try? await job.value }
+    return try await job.value
+  }
+
+  /// Transcribes in-memory 16 kHz mono samples (the live preview while recording).
+  func transcribe(samples: [Float], locale: String) async throws -> String {
+    let url = try writeTemporaryWav(samples)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try await transcribe(url: url, locale: locale)
+  }
+
+  private func decode(url: URL, locale: String) async throws -> String {
     let asr = try await ready()
     // The hint only constrains the decoder's script (Latin/Cyrillic/Greek); unknown codes fall back
     // to no hint.

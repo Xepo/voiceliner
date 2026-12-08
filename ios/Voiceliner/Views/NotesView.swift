@@ -54,8 +54,24 @@ struct NotesView: View {
       Color.appBackground.ignoresSafeArea()
       content
       if app.audio.state == .ready || app.audio.isRecording || app.audio.state == .playing {
-        RecordButton(model: model, containerSize: containerSize, bottomInset: bottomInset)
-          .ignoresSafeArea(edges: .bottom)
+        VStack(spacing: 12) {
+          if app.audio.isRecording && !model.liveTranscript.isEmpty {
+            Text(model.liveTranscript)
+              .font(.work(.body))
+              .lineLimit(4)
+              .truncationMode(.head)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+              .card(radius: 20)
+              .padding(.horizontal, 16)
+              .allowsHitTesting(false)
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          }
+          RecordButton(model: model, containerSize: containerSize, bottomInset: bottomInset)
+        }
+        .animation(.snappy, value: model.liveTranscript.isEmpty)
+        .ignoresSafeArea(edges: .bottom)
       }
     }
     .safeAreaInset(edge: .top, spacing: 0) { ModelStatusBanner() }
