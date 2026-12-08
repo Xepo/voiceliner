@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let log = Logger(subsystem: "com.dv.voiceliner", category: "db")
+private let log = Logger(subsystem: "com.dv.voiceliner2", category: "db")
 
 /// Storage layout (Documents/, so it's in the iCloud device backup):
 ///   voiceliner.db           sqlite, schema below (notes ordered by `position` within an outline)

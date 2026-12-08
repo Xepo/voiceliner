@@ -1,7 +1,7 @@
 import AVFoundation
 import os
 
-private let log = Logger(subsystem: "com.dv.voiceliner", category: "recorder")
+private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 
 /// Records the mic with AVAudioEngine: writes AAC (.m4a) to disk and, at the same time, keeps a
 /// 16 kHz mono Float copy in memory so the in-progress audio can be transcribed live.
