@@ -23,7 +23,7 @@ struct OutlineEditorSheet: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      WarmForm {
         Section {
           EmojiField(emoji: $emoji)
             .frame(height: 64)
@@ -47,6 +47,7 @@ struct OutlineEditorSheet: View {
       }
     }
     .presentationDetents([.medium])
+    .presentationBackground(Color.appBackground)
     .interactiveDismissDisabled()
   }
 }
@@ -77,7 +78,7 @@ struct NoteEditorSheet: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      WarmForm {
         Section {
           FocusTextView(text: $text)
             .frame(minHeight: 120)
@@ -102,6 +103,7 @@ struct NoteEditorSheet: View {
       }
     }
     .presentationDetents([.medium, .large])
+    .presentationBackground(Color.appBackground)
     .interactiveDismissDisabled()
   }
 }
@@ -114,7 +116,7 @@ struct ExportSheet: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      WarmForm {
         Toggle("as .md file", isOn: $o.toFile)
           .onChange(of: o.toFile) { _, v in
             if !v {
@@ -145,6 +147,7 @@ struct ExportSheet: View {
       }
     }
     .presentationDetents([.medium])
+    .presentationBackground(Color.appBackground)
   }
 }
 
@@ -161,10 +164,18 @@ struct MoveNoteSheet: View {
           dismiss()
           onPick(outline.id)
         } label: {
-          OutlineRow(outline: outline).foregroundStyle(.primary)
+          OutlineRow(outline: outline)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .card()
         }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
       }
       .listStyle(.plain)
+      .warmListBackground()
       .navigationTitle("Select Outline")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

@@ -26,7 +26,6 @@ extension Color {
   static let warmRed = Color(r: 241, g: 52, b: 125)
   static let warningRed = Color(r: 255, g: 112, b: 112)
   static let completedNote = Color(r: 229, g: 229, b: 229, a: 0.3)
-  static let lightBackground = Color(r: 242, g: 241, b: 246)
 }
 
 /// Linear blend in sRGB, t in 0...1.
@@ -79,7 +78,7 @@ struct ToastOverlay: View {
       Spacer()
       if let message = toaster.message {
         Text(message)
-          .font(.subheadline)
+          .font(.work(.subheadline, .medium))
           .foregroundStyle(.primary)
           .padding(.horizontal, 16)
           .padding(.vertical, 12)

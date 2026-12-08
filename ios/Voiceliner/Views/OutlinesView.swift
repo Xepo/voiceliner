@@ -24,21 +24,38 @@ struct OutlinesView: View {
       if !query.isEmpty {
         SearchResultsView(query: query)
       } else if app.outlines.isEmpty {
-        VStack {
-          Button("create your first outline") {
+        VStack(spacing: 18) {
+          Text("📥").font(.system(size: 72)).opacity(0.6)
+          Button {
             draft = newDraft(name: "Inbox", emoji: "📥")
+          } label: {
+            Text("create your first outline")
+              .font(.work(.title3, .medium))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 24)
+              .padding(.vertical, 14)
+              .background(Color.classicPurple, in: Capsule())
+              .shadow(color: Color(r: 156, g: 104, b: 241, a: 0.45), radius: 14, y: 8)
           }
-          .font(.title3)
-          .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         List {
           ForEach(visibleOutlines) { outline in
-            NavigationLink(value: Route.notes(outlineId: outline.id, scrollTo: nil)) {
-              OutlineRow(outline: outline)
+            Button {
+              app.openOutline(outline.id)
+            } label: {
+              OutlineRow(outline: outline, showsChevron: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .card()
+                .opacity(outline.archived ? 0.65 : 1)
             }
-            .listRowBackground(outline.archived ? Color.gray.opacity(0.1) : nil)
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contextMenu {
               Button("Rename", systemImage: "pencil") { draft = editDraft(outline) }
               Button(outline.archived ? "Unarchive" : "Archive",
@@ -47,11 +64,14 @@ struct OutlinesView: View {
               }
             }
           }
-          Color.clear.frame(height: 70).listRowBackground(Color.clear).listRowSeparator(.hidden)
+          Color.clear.frame(height: 80).listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .warmListBackground()
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.appBackground.ignoresSafeArea())
     .navigationTitle("Outlines")
     .searchable(text: $query, prompt: "search outlines and notes")
     .autocorrectionDisabled()
@@ -69,11 +89,13 @@ struct OutlinesView: View {
         Button {
           draft = newDraft()
         } label: {
-          Image(systemName: "plus")
+          Image(systemName: "square.and.pencil")
             .font(.title2.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(width: 60, height: 60)
-            .background(Color.classicPurple, in: Circle())
+            .frame(width: 62, height: 62)
+            .background(
+              LinearGradient(colors: [.classicPurple, .basePurple], startPoint: .topLeading,
+                             endPoint: .bottomTrailing), in: Circle())
             .shadow(color: Color(r: 156, g: 104, b: 241, a: 0.5), radius: 15, y: 10)
         }
         .accessibilityLabel("add outline")
@@ -106,28 +128,36 @@ struct OutlinesView: View {
 
 struct OutlineRow: View {
   let outline: Outline
+  var showsChevron = false
 
   var body: some View {
     HStack(spacing: 14) {
-      if outline.archived {
-        Image(systemName: "archivebox")
-          .font(.title3)
-          .frame(width: 44, height: 44)
-          .foregroundStyle(.secondary)
-      } else {
-        Text(outline.emoji)
-          .font(.system(size: 24))
-          .frame(width: 44, height: 44)
-          .background(Color.classicPurple.opacity(0.2), in: Circle())
+      ZStack {
+        Circle().fill(Color.classicPurple.opacity(outline.archived ? 0.1 : 0.2))
+        if outline.archived {
+          Image(systemName: "archivebox").font(.title3).foregroundStyle(Color.mutedText)
+        } else {
+          Text(outline.emoji).font(.system(size: 24))
+        }
       }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(outline.name).font(.body)
+      .frame(width: 46, height: 46)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(outline.name)
+          .font(.work(.body, .medium))
+          .foregroundStyle(.primary)
+          .lineLimit(2)
         Text(Formatters.timeAgo(outline.dateUpdated))
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+          .font(.work(.subheadline))
+          .foregroundStyle(Color.mutedText)
+      }
+      Spacer(minLength: 0)
+      if showsChevron {
+        Image(systemName: "chevron.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color.classicPurple.opacity(0.7))
       }
     }
-    .padding(.vertical, 4)
+    .contentShape(Rectangle())
   }
 }
 
@@ -171,6 +201,7 @@ struct SearchResultsView: View {
           ForEach(group.notes) { note in
             ResultNoteRow(note: note, truncate: false)
               .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
           }
         } header: {
           Button {
@@ -178,15 +209,16 @@ struct SearchResultsView: View {
           } label: {
             HStack {
               Text("\(group.outline.emoji) \(group.outline.name)")
-                .font(.headline)
+                .font(.work(.headline, .semibold))
                 .foregroundStyle(.primary)
               Spacer()
-              Image(systemName: "chevron.right").foregroundStyle(.secondary)
+              Image(systemName: "chevron.right").foregroundStyle(Color.classicPurple.opacity(0.7))
             }
           }
         }
       }
       .listStyle(.plain)
+      .warmListBackground()
       .scrollDismissesKeyboard(.immediately)
     }
   }

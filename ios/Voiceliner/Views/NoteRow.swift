@@ -82,8 +82,7 @@ struct NoteRow: View {
   @ViewBuilder private var title: some View {
     if isTranscribing {
       Text("waiting to transcribe...")
-        .italic()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.mutedText)
     } else {
       Text(note.displayText)
         .strikethrough(note.isComplete)
@@ -99,18 +98,18 @@ struct NoteRow: View {
       } label: {
         Image(systemName: note.isComplete ? "checkmark.square.fill" : "square")
           .font(.title3)
-          .foregroundStyle(Color.purple)
+          .foregroundStyle(Color.basePurple)
       }
       .accessibilityLabel("mark note complete")
       if let d = note.duration {
-        Text("\(Int(d))s").foregroundStyle(.secondary)
+        Text("\(Int(d))s").foregroundStyle(Color.mutedText)
       }
       Spacer()
       Button {
         Toaster.shared.show("Created on: \(Formatters.longDateTime.string(from: note.dateCreated))")
       } label: {
         SwiftUI.TimelineView(.periodic(from: .now, by: 30)) { _ in
-          Text(Formatters.timeAgo(note.dateCreated)).foregroundStyle(.secondary)
+          Text(Formatters.timeAgo(note.dateCreated)).foregroundStyle(Color.mutedText)
         }
       }
       Menu {
@@ -118,13 +117,13 @@ struct NoteRow: View {
       } label: {
         Image(systemName: "ellipsis")
           .font(.body.weight(.semibold))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Color.classicPurple)
           .frame(width: 36, height: 32)
       }
       .accessibilityLabel("note options")
     }
     .buttonStyle(.borderless)
-    .font(.subheadline)
+    .font(.work(.subheadline))
     .padding(.leading, 12)
     .padding(.trailing, 6)
     .padding(.bottom, 8)

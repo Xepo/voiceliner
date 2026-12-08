@@ -50,7 +50,7 @@ struct NotesView: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      (colorScheme == .light ? Color.lightBackground : Color(.systemBackground)).ignoresSafeArea()
+      Color.appBackground.ignoresSafeArea()
       content
       if app.audio.state == .ready || app.audio.isRecording || app.audio.state == .playing {
         RecordButton(model: model, containerSize: containerSize)
@@ -123,7 +123,7 @@ struct NotesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     case .noPermission:
       VStack(spacing: 12) {
-        Text("to start recording notes,").font(.title3)
+        Text("to start recording notes,").font(.work(.title3))
         Button("grant microphone access") {
           Task { await app.audio.requestPermission() }
         }
@@ -142,7 +142,7 @@ struct NotesView: View {
   private var emptyState: some View {
     VStack(spacing: 8) {
       Text(outline?.emoji ?? defaultEmoji).font(.system(size: 80)).opacity(0.5)
-      Text("no notes yet!").font(.title3).foregroundStyle(.secondary)
+      Text("no notes yet!").font(.work(.title3)).foregroundStyle(Color.mutedText)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
@@ -239,7 +239,7 @@ struct NotesView: View {
         }
       } label: {
         Text("\(outline?.emoji ?? "") \(outline?.name ?? "")")
-          .font(.headline)
+          .font(.work(size: 18, .semibold, relativeTo: .headline))
           .foregroundStyle(.primary)
           .lineLimit(1)
       }

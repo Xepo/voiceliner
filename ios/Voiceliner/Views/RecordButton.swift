@@ -41,7 +41,7 @@ struct RecordButton: View {
       if state != .recording {
         Image(systemName: state == .recordingContinuously ? "stop.fill" : "mic.fill")
       }
-      Text(label).font(.system(size: 15))
+      Text(label).font(.work(size: 16, .medium))
     }
     .foregroundStyle(.white)
     .frame(width: 200, height: 75)

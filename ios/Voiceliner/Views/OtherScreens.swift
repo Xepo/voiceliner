@@ -9,7 +9,7 @@ struct SettingsView: View {
 
   var body: some View {
     @Bindable var app = app
-    Form {
+    WarmForm {
       Section("Transcription") {
         Toggle(isOn: Binding(get: { app.shouldTranscribe }, set: { v in
           app.shouldTranscribe = v
@@ -21,7 +21,7 @@ struct SettingsView: View {
           Label {
             VStack(alignment: .leading) {
               Text("Transcription Language")
-              Text("on-device Parakeet model").font(.footnote).foregroundStyle(.secondary)
+              Text("on-device Parakeet model").font(.work(.footnote)).foregroundStyle(Color.mutedText)
             }
           } icon: {
             Image(systemName: "globe")
@@ -59,6 +59,7 @@ struct SettingsView: View {
         LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
       }
     }
+    .labelStyle(PurpleIconLabelStyle())
     .navigationTitle("Settings")
   }
 
@@ -93,7 +94,7 @@ struct TranscriptionSetupView: View {
 
   var body: some View {
     @Bindable var app = app
-    Form {
+    WarmForm {
       Section {
         Picker("Language", selection: $app.locale) {
           ForEach(options, id: \.code) { opt in
@@ -174,26 +175,30 @@ struct TimelineScreen: View {
     Group {
       if let notes {
         if notes.isEmpty {
-          Text("no notes yet!").font(.title2).foregroundStyle(.secondary)
+          Text("no notes yet!").font(.work(.title2)).foregroundStyle(Color.mutedText)
         } else {
           List(notes) { note in
             VStack(alignment: .leading, spacing: 5) {
               Text(Formatters.shortDateTime.string(from: note.dateCreated))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.work(.footnote, .medium))
+                .foregroundStyle(Color.mutedText)
                 .padding(.leading, 10)
               ResultNoteRow(note: note, truncate: true)
             }
             .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10))
           }
           .listStyle(.plain)
+          .warmListBackground()
           .defaultScrollAnchor(.bottom)
         }
       } else {
-        Text("loading...").font(.title2).foregroundStyle(.secondary)
+        Text("loading...").font(.work(.title2)).foregroundStyle(Color.mutedText)
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.appBackground.ignoresSafeArea())
     .navigationTitle("Timeline")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
@@ -228,7 +233,7 @@ struct NotesMapView: View {
                 app.openOutline(note.outlineId, scrollTo: note.id, replacingStack: true)
               } label: {
                 Text(note.transcript ?? Formatters.shortDate.string(from: note.dateCreated))
-                  .font(.caption)
+                  .font(.work(.caption, .medium))
                   .lineLimit(1)
                   .frame(maxWidth: 130)
                   .padding(.horizontal, 10)
@@ -253,6 +258,8 @@ struct NotesMapView: View {
         }
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.appBackground.ignoresSafeArea())
     .navigationTitle("Map")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
