@@ -117,6 +117,7 @@ struct ExportSheet: View {
   var body: some View {
     NavigationStack {
       WarmForm {
+        Toggle("logseq format", isOn: $o.logseq)
         Toggle("as .md file", isOn: $o.toFile)
           .onChange(of: o.toFile) { _, v in
             if !v {
@@ -124,14 +125,16 @@ struct ExportSheet: View {
               o.linkAudio = false
             }
           }
-        Toggle("with checkboxes", isOn: $o.includeCheckboxes)
+        if !o.logseq {
+          Toggle("with checkboxes", isOn: $o.includeCheckboxes)
+        }
         Toggle("with datestamps", isOn: $o.includeDate)
         if o.toFile {
           Toggle("include audio files", isOn: $o.exportAudio)
             .onChange(of: o.exportAudio) { _, v in if !v { o.linkAudio = false } }
         }
         if o.exportAudio {
-          Toggle("link audio files in .md", isOn: $o.linkAudio)
+          Toggle(o.logseq ? "embed audio (copy files to assets/)" : "link audio files in .md", isOn: $o.linkAudio)
         }
       }
       .navigationTitle("Export \(outline.name)")

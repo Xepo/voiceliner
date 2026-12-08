@@ -13,6 +13,7 @@ enum PrefKey {
   static let locale = "transcription_locale"
   static let completedSetup = "completed_setup"
   static let warmMic = "warm_mic"
+  static let exportLogseq = "export_logseq"
 }
 
 // MARK: - Colors

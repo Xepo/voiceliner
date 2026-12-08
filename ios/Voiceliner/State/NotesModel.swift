@@ -431,6 +431,8 @@ final class NotesModel {
   // MARK: Export
 
   struct ExportOptions {
+    /// Logseq outline: every note a `- ` block, tab-nested, journal-link dates, no heading.
+    var logseq = UserDefaults.standard.bool(forKey: PrefKey.exportLogseq)
     var toFile = false
     var includeCheckboxes = false
     var includeDate = false
@@ -439,6 +441,60 @@ final class NotesModel {
   }
 
   func exportItems(outline: Outline, options o: ExportOptions) -> ShareItems {
+    UserDefaults.standard.set(o.logseq, forKey: PrefKey.exportLogseq)
+    let contents = o.logseq ? logseqText(outline: outline, options: o) : markdownText(outline: outline, options: o)
+    return shareItems(contents: contents, outline: outline, options: o)
+  }
+
+  /// Logseq's default journal title format, e.g. "Dec 8th, 2026", so dates link to journal pages.
+  static func logseqDate(_ date: Date) -> String {
+    let cal = Calendar(identifier: .gregorian)
+    let day = cal.component(.day, from: date)
+    let suffix: String
+    switch day {
+    case 11, 12, 13: suffix = "th"
+    default:
+      switch day % 10 {
+      case 1: suffix = "st"
+      case 2: suffix = "nd"
+      case 3: suffix = "rd"
+      default: suffix = "th"
+      }
+    }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.calendar = cal
+    f.dateFormat = "MMM"
+    let month = f.string(from: date)
+    return "\(month) \(day)\(suffix), \(cal.component(.year, from: date))"
+  }
+
+  private func logseqText(outline: Outline, options o: ExportOptions) -> String {
+    // Pasted text gets a parent block named after the outline; a .md file is already a page
+    // named after the outline, so its blocks start at the top level.
+    var contents = ""
+    var base = 0
+    if !o.toFile {
+      contents = "- \(outline.name)\n"
+      base = 1
+    }
+    for n in notes {
+      let indent = String(repeating: "\t", count: base + depth(of: n))
+      var text = n.displayText
+      if o.includeDate && n.transcript != nil {
+        text += " [[\(Self.logseqDate(n.dateCreated))]]"
+      }
+      if o.linkAudio, let file = n.filePath {
+        text += " ![audio](../assets/\(file))"
+      }
+      // Extra lines of a multi-line note stay inside the same block.
+      text = text.replacingOccurrences(of: "\n", with: "\n" + indent + "  ")
+      contents += indent + "- " + text + "\n"
+    }
+    return contents
+  }
+
+  private func markdownText(outline: Outline, options o: ExportOptions) -> String {
     var contents = "# \(outline.name) \n"
     for n in notes {
       var line = "- "
@@ -453,6 +509,10 @@ final class NotesModel {
       }
       contents += String(repeating: " ", count: 4 * depth(of: n)) + line + "\n"
     }
+    return contents
+  }
+
+  private func shareItems(contents: String, outline: Outline, options o: ExportOptions) -> ShareItems {
     guard o.toFile else { return ShareItems(items: [contents], subject: outline.name) }
     let safeName = outline.name.replacingOccurrences(of: "/", with: "-")
     let md = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).md")
