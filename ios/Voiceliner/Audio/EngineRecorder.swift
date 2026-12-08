@@ -3,9 +3,9 @@ import os
 
 private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 
-/// Long-lived mic capture on AVAudioEngine. The engine can run ahead of a recording ("warm"), in
-/// which case the last `prerollSeconds` of audio are kept in a ring so a recording started on
-/// touch-down still contains the first syllable. While recording it writes AAC (.m4a) to disk and
+/// Long-lived mic capture on AVAudioEngine (the engine object is reused between recordings). Any
+/// audio that arrives between the engine starting and the file opening is kept in a short
+/// pre-roll ring (at most `prerollSeconds`) and flushed into the file, so nothing is lost. While recording it writes AAC (.m4a) to disk and
 /// keeps a 16 kHz mono Float copy in memory for live transcription.
 final class EngineRecorder {
   static let asrSampleRate: Double = 16_000
@@ -53,8 +53,8 @@ final class EngineRecorder {
     return samples
   }
 
-  /// Starts the mic if it isn't running. The audio session must already be active. Cheap no-op
-  /// when warm.
+  /// Starts the mic if it isn't running. The audio session must already be active. No-op when
+  /// already running.
   func startEngine() throws {
     if engine.isRunning, tapFormat != nil { return }
     teardownTap()
@@ -95,7 +95,7 @@ final class EngineRecorder {
     engine.stop()
   }
 
-  /// Begins writing to `url`, including whatever pre-roll the warm engine has buffered.
+  /// Begins writing to `url`, including whatever pre-roll the running engine has buffered.
   func beginRecording(to url: URL) throws {
     guard let format = tapFormat else {
       throw NSError(domain: "EngineRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "engine not running"])
@@ -146,7 +146,7 @@ final class EngineRecorder {
       writeLocked(buffer)
       return
     }
-    // Warm: keep a short ring of copies (the engine may reuse the tap's buffer).
+    // Not yet recording: keep a short ring of copies (the engine may reuse the tap's buffer).
     guard let copy = Self.copy(buffer) else { return }
     preroll.append(copy)
     prerollFrames += copy.frameLength

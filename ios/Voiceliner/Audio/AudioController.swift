@@ -10,14 +10,13 @@ enum PlayerState: Equatable {
 
 /// Owns the audio session, the recorder and the player. Everything runs on the main actor.
 ///
-/// Start latency: activating a playAndRecord session and spinning up the input unit costs a few
-/// hundred ms on device (more when AirPods have to switch to HFP). Two things hide that:
-/// - "warm" mode (Settings > Recording): while the notes screen is open and the app is active, the
-///   session stays active and the engine keeps running into a 0.5 s pre-roll ring, so pressing the
-///   bar starts writing immediately, pre-roll included. Cost: the orange mic dot shows and other
-///   audio (podcasts, music) pauses while that screen is up.
-/// - otherwise the session lingers active for a while after each recording so quick follow-ups
-///   skip activation; the mic itself is off (no orange dot).
+/// Start latency, done the way the Flutter app did it (no always-hot mic):
+/// - the session category is set once at launch; each recording only activates it;
+/// - right after launch a throwaway 200 ms recording primes the input unit, the AAC encoder and
+///   the sample-rate converter, so the first real press doesn't pay those one-time costs;
+/// - the engine object is kept between recordings (not recreated), and capture starts on
+///   touch-down; anything captured before the file opens is kept via the recorder's pre-roll;
+/// - the session is deactivated as soon as a recording ends, like the original.
 @MainActor
 @Observable
 final class AudioController {
@@ -26,25 +25,21 @@ final class AudioController {
   private var player: AVAudioPlayer?
   private var playbackDelegate: PlaybackDelegate?
   private var configured = false
-  private var warm = false
+  private var primed = false
+  private var primeTask: Task<Void, Never>?
   private var releaseTask: Task<Void, Never>?
   private var observers: [NSObjectProtocol] = []
-
-  /// How long the session stays active after a recording when not warm.
-  private static let linger: Duration = .seconds(20)
 
   var isRecording: Bool { state == .recording || state == .recordingContinuously }
 
   init() {
-    recorder.onEngineStopped = { [weak self] in
-      MainActor.assumeIsolated { self?.engineStopped() }
-    }
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(
       forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
     ) { [weak self] note in
       let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-      MainActor.assumeIsolated { self?.interrupted(ended: raw == AVAudioSession.InterruptionType.ended.rawValue) }
+      let began = raw == AVAudioSession.InterruptionType.began.rawValue
+      MainActor.assumeIsolated { if began { self?.interruptionBegan() } }
     })
     observers.append(nc.addObserver(
       forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
@@ -69,7 +64,6 @@ final class AudioController {
     if granted {
       ParakeetTranscriber.warmUp(onlyIfDownloaded: false)
       configureSession()
-      if warm { warmUp() }
     } else {
       state = .noPermission
     }
@@ -83,37 +77,46 @@ final class AudioController {
         .playAndRecord, mode: .spokenAudio, options: [.allowBluetoothHFP, .defaultToSpeaker])
       configured = true
       state = .ready
+      prime()
     } catch {
       log.error("session setup failed: \(String(describing: error))")
       state = .error
     }
   }
 
-  // MARK: Warm mic
-
-  /// Keep the mic hot (with pre-roll) while `on`. Driven by the notes screen + scene phase + the
-  /// setting.
-  func setWarm(_ on: Bool) {
-    guard warm != on else { return }
-    warm = on
-    if on {
-      warmUp()
-    } else if !isRecording {
-      recorder.stopEngine()
-      if state != .playing { releaseSession(after: .zero) }
-    }
-  }
-
-  private func warmUp() {
-    guard warm, configured, state == .ready || state == .playing else { return }
+  /// The Flutter app's "dummy recording": record 200 ms to a temp file and throw it away.
+  private func prime() {
+    guard configured, !primed, state == .ready else { return }
+    primed = true
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("prime.m4a")
     let t0 = ContinuousClock.now
     do {
       try activateSession()
       try recorder.startEngine()
-      log.info("warm mic up in \(String(describing: ContinuousClock.now - t0), privacy: .public)")
+      try recorder.beginRecording(to: url)
+      log.info("prime start took \(String(describing: ContinuousClock.now - t0), privacy: .public)")
     } catch {
-      log.error("warm-up failed: \(String(describing: error))")
+      log.error("prime failed: \(String(describing: error))")
+      _ = recorder.endRecording()
+      recorder.stopEngine()
+      releaseSession(after: .zero)
+      return
     }
+    primeTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(200))
+      guard let self, !Task.isCancelled else { return }
+      self.finishPrime()
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+
+  private func finishPrime() {
+    guard primeTask != nil else { return }
+    primeTask = nil
+    _ = recorder.endRecording()
+    guard !isRecording else { return }
+    recorder.stopEngine()
+    releaseSession(after: .zero)
   }
 
   // MARK: Recording
@@ -122,9 +125,15 @@ final class AudioController {
   @discardableResult
   func startRecording(to url: URL) -> Bool {
     guard configured, !isRecording else { return false }
+    if primeTask != nil {
+      // Pressed during the launch warm-up: drop the throwaway file, reuse the running engine.
+      primeTask?.cancel()
+      primeTask = nil
+      _ = recorder.endRecording()
+    }
     stopPlaying(release: false)
     let t0 = ContinuousClock.now
-    let wasHot = recorder.isEngineRunning
+    let wasRunning = recorder.isEngineRunning
     do {
       try activateSession()
       let t1 = ContinuousClock.now
@@ -132,7 +141,7 @@ final class AudioController {
       let t2 = ContinuousClock.now
       try recorder.beginRecording(to: url)
       state = .recording
-      let mode = wasHot ? "warm" : "cold"
+      let mode = wasRunning ? "running" : "cold"
       let timing = "session \(t1 - t0), engine \(t2 - t1), file \(ContinuousClock.now - t2)"
       log.info("record start (\(mode, privacy: .public)): \(timing, privacy: .public)")
       return true
@@ -140,7 +149,7 @@ final class AudioController {
       log.error("record failed: \(String(describing: error))")
       Toaster.shared.show("Couldn't start recording")
       _ = recorder.endRecording()
-      if !warm { recorder.stopEngine() }
+      recorder.stopEngine()
       releaseSession(after: .zero)
       return false
     }
@@ -158,13 +167,8 @@ final class AudioController {
   func stopRecording() -> TimeInterval {
     let duration = recorder.endRecording()
     if configured { state = .ready }
-    if warm {
-      // A route change mid-recording may have stopped the engine; bring it back.
-      warmUp()
-    } else {
-      recorder.stopEngine()
-      releaseSession(after: Self.linger)
-    }
+    recorder.stopEngine()
+    releaseSession(after: .zero)
     return duration
   }
 
@@ -222,29 +226,20 @@ final class AudioController {
     releaseTask = Task { [weak self] in
       if delay > .zero { try? await Task.sleep(for: delay) }
       guard let self, !Task.isCancelled else { return }
-      guard !self.warm, !self.isRecording, self.state != .playing else { return }
+      guard !self.isRecording, self.state != .playing, self.primeTask == nil else { return }
       self.recorder.stopEngine()
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
   }
 
-  private func engineStopped() {
-    // Route change (e.g. AirPods connected). If idle and warm, restart on the new route.
-    if warm, !isRecording { warmUp() }
-  }
-
-  private func interrupted(ended: Bool) {
-    if ended {
-      if warm, !isRecording { warmUp() }
-    } else {
-      recorder.stopEngine()
-    }
+  private func interruptionBegan() {
+    if primeTask != nil { finishPrime() }
+    recorder.stopEngine()
   }
 
   private func mediaReset() {
     configured = false
     configureSession()
-    if warm, !isRecording { warmUp() }
   }
 }
 
