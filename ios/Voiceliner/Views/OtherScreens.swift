@@ -7,7 +7,9 @@ struct SettingsView: View {
   @Environment(AppModel.self) private var app
   @State private var locating = false
 
-  private static func ms(_ s: TimeInterval) -> String { "\(Int((s * 1000).rounded())) ms" }
+  private static func ms(_ s: TimeInterval?) -> String {
+    s.map { "\(Int(($0 * 1000).rounded())) ms" } ?? "n/a"
+  }
 
   var body: some View {
     @Bindable var app = app
@@ -64,12 +66,14 @@ struct SettingsView: View {
       if let t = app.audio.lastStart {
         Section {
           LabeledContent("Touch → app", value: Self.ms(t.toHandler))
-          LabeledContent("Touch → recording shown", value: Self.ms(t.toRecordingState))
-          LabeledContent("Touch → mic live", value: t.toFirstSample.map(Self.ms) ?? "n/a")
+          LabeledContent("Touch → recording shown", value: Self.ms(t.toRecordingShown))
+          LabeledContent("Touch → mic live", value: Self.ms(t.toFirstSample))
+          LabeledContent("Audio session on", value: Self.ms(t.session))
+          LabeledContent("Mic start", value: t.engineWasRunning ? "already on" : Self.ms(t.engine))
         } header: {
           Text("Last Recording Start")
         } footer: {
-          Text("how long the last press took to start recording, measured from when your finger touched the bar")
+          Text("how long the last press took to start recording, measured from when your finger touched the bar. the screen and haptic react right away; the mic needs the audio session and mic start below before it hears anything.")
         }
       }
       Section("About") {

@@ -5,9 +5,15 @@ private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 
 /// Long-lived mic capture on AVAudioEngine (the engine object is reused between recordings). Any
 /// audio that arrives between the engine starting and the file opening is kept in a short
-/// pre-roll ring (at most `prerollSeconds`) and flushed into the file, so nothing is lost. While recording it writes AAC (.m4a) to disk and
-/// keeps a 16 kHz mono Float copy in memory for live transcription.
-final class EngineRecorder {
+/// pre-roll ring (at most `prerollSeconds`) and flushed into the file, so nothing is lost. While
+/// recording it writes AAC (.m4a) to disk and keeps a 16 kHz mono Float copy in memory for live
+/// transcription.
+///
+/// Threading: engine control (`startEngine`, `stopEngine`, `beginRecording`, `endRecording`)
+/// runs only on `queue`, so the main thread never waits on audio hardware. `snapshot()`,
+/// `duration` and `firstSampleUptime` are lock-protected and safe from anywhere. That confinement
+/// is what makes the unchecked Sendable conformance hold; `onFirstBuffer` is set once at init.
+final class EngineRecorder: @unchecked Sendable {
   static let asrSampleRate: Double = 16_000
   static let prerollSeconds: Double = 0.5
 
@@ -16,8 +22,11 @@ final class EngineRecorder {
   private let asrFormat = AVAudioFormat(
     commonFormat: .pcmFormatFloat32, sampleRate: EngineRecorder.asrSampleRate, channels: 1, interleaved: false)!
 
-  /// Called on the main queue when the engine stopped itself (route change, media reset).
-  var onEngineStopped: (() -> Void)?
+  let queue: DispatchQueue
+
+  /// Called (on the audio thread) with the capture time of the first sample after each engine
+  /// start, on the systemUptime clock.
+  var onFirstBuffer: ((TimeInterval) -> Void)?
 
   // Everything below is shared with the tap thread; guarded by `lock`.
   private let lock = NSLock()
@@ -32,7 +41,10 @@ final class EngineRecorder {
   private var firstBufferUptime: TimeInterval?
   private var configObserver: NSObjectProtocol?
 
-  init() { observe(engine) }
+  init(queue: DispatchQueue) {
+    self.queue = queue
+    observe(engine)
+  }
 
   deinit {
     if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
@@ -151,12 +163,20 @@ final class EngineRecorder {
 
   private func handle(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime) {
     lock.lock()
-    defer { lock.unlock() }
+    var first: TimeInterval?
     if firstBufferUptime == nil {
       // Host time and systemUptime are both mach_absolute_time based.
-      firstBufferUptime = when.isHostTimeValid
+      let t = when.isHostTimeValid
         ? AVAudioTime.seconds(forHostTime: when.hostTime) : ProcessInfo.processInfo.systemUptime
+      firstBufferUptime = t
+      first = t
     }
+    handleLocked(buffer)
+    lock.unlock()
+    if let first { onFirstBuffer?(first) }
+  }
+
+  private func handleLocked(_ buffer: AVAudioPCMBuffer) {
     if recording {
       writeLocked(buffer)
       return
@@ -230,13 +250,12 @@ final class EngineRecorder {
 
   private func observe(_ engine: AVAudioEngine) {
     configObserver = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
     ) { [weak self] _ in
       guard let self else { return }
       log.info("engine configuration changed")
       // The engine has stopped; the tap's format may no longer match the hardware.
-      self.teardownTap()
-      self.onEngineStopped?()
+      self.queue.async { self.teardownTap() }
     }
   }
 }
