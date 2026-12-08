@@ -69,9 +69,9 @@ final class AppModel {
 
     reloadOutlines()
     audio.load()
-    // Warm the model (Core ML compile/load, ~3 s cold) only if it's already downloaded, so a fresh
-    // install never pulls ~600 MB before the user opts into transcription.
-    if shouldTranscribe { ParakeetTranscriber.warmUp(onlyIfDownloaded: true) }
+    // Download (first launch, ~600 MB) or load (~3 s Core ML compile) the model in the background
+    // so the first transcription doesn't stall; progress shows in ModelStatusBanner.
+    if shouldTranscribe { ParakeetTranscriber.warmUp(onlyIfDownloaded: false) }
 
     // Reopen the last outline, like the Flutter app's saved route.
     if !showSetup, let last = defaults.string(forKey: PrefKey.lastOutline),

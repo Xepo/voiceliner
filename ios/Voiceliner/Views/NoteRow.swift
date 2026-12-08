@@ -81,7 +81,7 @@ struct NoteRow: View {
 
   @ViewBuilder private var title: some View {
     if isTranscribing {
-      Text("waiting to transcribe...")
+      Text(ModelStatus.shared.waitingLabel ?? "waiting to transcribe...")
         .foregroundStyle(Color.mutedText)
     } else {
       Text(note.displayText)

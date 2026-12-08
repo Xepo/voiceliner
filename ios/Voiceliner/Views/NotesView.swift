@@ -58,6 +58,8 @@ struct NotesView: View {
           .ignoresSafeArea(edges: .bottom)
       }
     }
+    .safeAreaInset(edge: .top, spacing: 0) { ModelStatusBanner() }
+    .animation(.snappy, value: ModelStatus.shared.phase)
     .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
     .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
     .navigationBarTitleDisplayMode(.inline)

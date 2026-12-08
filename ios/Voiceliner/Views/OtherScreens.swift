@@ -28,6 +28,13 @@ struct SettingsView: View {
           }
         }
         .disabled(!app.shouldTranscribe)
+        if app.shouldTranscribe {
+          LabeledContent {
+            Text(modelStatusText).foregroundStyle(Color.mutedText)
+          } label: {
+            Label("Speech Model", systemImage: "cpu")
+          }
+        }
       }
       Section {
         Toggle(isOn: Binding(get: { app.shouldLocate }, set: { v in toggleLocation(v) })) {
@@ -61,6 +68,16 @@ struct SettingsView: View {
     }
     .labelStyle(PurpleIconLabelStyle())
     .navigationTitle("Settings")
+  }
+
+  private var modelStatusText: String {
+    switch ModelStatus.shared.phase {
+    case .ready: return "ready"
+    case let .downloading(f): return "downloading \(Int(f * 100))%"
+    case .preparing: return "preparing"
+    case .failed: return "failed"
+    case .idle: return "not loaded"
+    }
   }
 
   private func toggleLocation(_ enable: Bool) {
@@ -103,7 +120,7 @@ struct TranscriptionSetupView: View {
         }
         .pickerStyle(.navigationLink)
       } footer: {
-        Text("Transcription runs entirely on your phone. The speech model (~600 MB) downloads the first time it's needed, so use Wi-Fi.")
+        Text("Transcription runs entirely on your phone. The speech model (~600 MB) downloads in the background on first launch, so use Wi-Fi.")
       }
       if let onContinue {
         Section {
