@@ -72,6 +72,8 @@ struct OutlinesView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.appBackground.ignoresSafeArea())
+    .safeAreaInset(edge: .top, spacing: 0) { ModelStatusBanner() }
+    .animation(.snappy, value: ModelStatus.shared.phase)
     .navigationTitle("Outlines")
     .searchable(text: $query, prompt: "search outlines and notes")
     .autocorrectionDisabled()

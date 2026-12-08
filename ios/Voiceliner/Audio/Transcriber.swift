@@ -24,8 +24,11 @@ actor ParakeetTranscriber {
   func ready() async throws -> AsrManager {
     if let manager { return manager }
     if let loading { return try await loading.value }
+    let alreadyDownloaded = modelsOnDisk
     let task = Task { () throws -> AsrManager in
+      await ModelStatus.shared.begin(downloading: !alreadyDownloaded)
       let models = try await AsrModels.downloadAndLoad(version: Self.modelVersion)
+      await ModelStatus.shared.set(.preparing)
       let asr = AsrManager(config: .default)
       try await asr.loadModels(models)
       return asr
@@ -35,9 +38,11 @@ actor ParakeetTranscriber {
       let asr = try await task.value
       manager = asr
       loading = nil
+      await ModelStatus.shared.set(.ready)
       return asr
     } catch {
       loading = nil
+      await ModelStatus.shared.set(.failed(error.localizedDescription))
       throw error
     }
   }
