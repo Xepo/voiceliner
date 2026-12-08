@@ -16,8 +16,9 @@ struct PressSurface: UIViewRepresentable {
     var began: (_ uptime: TimeInterval) -> Void
     /// Finger moved; translation from the touch-down point in window coordinates.
     var moved: (_ translation: CGSize) -> Void
-    /// Finger lifted, or the system took the touch away (treated the same: keep the recording).
-    var ended: (_ translation: CGSize) -> Void
+    /// Finger lifted (`cancelled` false), or iOS took the touch away (`cancelled` true): a home
+    /// or app-switch swipe from the bottom edge, Control Center, a notification.
+    var ended: (_ translation: CGSize, _ cancelled: Bool) -> Void
   }
 
   var handlers: Handlers
@@ -81,13 +82,13 @@ final class ImmediatePressRecognizer: UIGestureRecognizer {
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     guard let t = touch, touches.contains(t) else { return }
-    coordinator?.handlers?.ended(translation(t))
+    coordinator?.handlers?.ended(translation(t), false)
     state = .ended
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
     guard let t = touch, touches.contains(t) else { return }
-    coordinator?.handlers?.ended(translation(t))
+    coordinator?.handlers?.ended(translation(t), true)
     state = .cancelled
   }
 

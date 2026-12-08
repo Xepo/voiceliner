@@ -100,13 +100,28 @@ struct RecordButton: View {
     inCancelZone = app.audio.isRecording && abs(t.width) > width * 0.33
   }
 
-  private func pressEnded(_ t: CGSize) {
+  private func pressEnded(_ t: CGSize, cancelled: Bool) {
     let held = Date().timeIntervalSince(pressStart ?? Date())
     let isTap = !moved && held < Self.holdThreshold
     let cancel = inCancelZone
     pressStart = nil
     translation = .zero
     inCancelZone = false
+
+    if cancelled {
+      // iOS took the touch. Within the tap window that means the press was really a home or
+      // app-switch swipe from the bottom edge: throw away the recording it started instead of
+      // treating it as a tap (which would leave hands-free recording running). After a real
+      // hold, keep what was said. A hands-free recording in progress is left alone.
+      if !wasContinuousAtPress, app.audio.isRecording {
+        if held < Self.holdThreshold {
+          model.cancelRecording()
+        } else {
+          model.stopRecording(color: 0)
+        }
+      }
+      return
+    }
 
     if isTap {
       if wasContinuousAtPress {

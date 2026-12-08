@@ -84,8 +84,8 @@ let defaultEmoji = "🔮"
 
 private let emojiPool: [String] = emojiPoolSource.split(separator: " ").map(String.init)
 
-/// A uniformly random emoji for a new outline: any non-Smileys & Emotion emoji iOS can render
-/// (see EmojiPool.swift).
+/// A uniformly random emoji for a new outline: any emoji iOS can render outside the Smileys &
+/// Emotion and People & Body groups (see EmojiPool.swift).
 func randomEmoji() -> String { emojiPool.randomElement() ?? defaultEmoji }
 
 extension Date {

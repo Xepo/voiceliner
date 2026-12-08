@@ -209,9 +209,15 @@ final class NotesModel {
     }
     let duration = audio.stopRecording()
     let preview = stopLiveTranscription()
-    if !preview.isEmpty { provisional[note.id] = preview }
     recordingNote = nil
     currentlyPlayingOrRecordingId = nil
+    // Under a second of actual audio is a stray press, not a note. (Measured on the recording,
+    // so a quick tap into hands-free mode isn't affected.)
+    if duration < Self.minimumDuration {
+      if let file = note.filePath { try? FileManager.default.removeItem(at: db.recordingURL(file)) }
+      return
+    }
+    if !preview.isEmpty { provisional[note.id] = preview }
     note.color = color
     note.duration = duration
     Haptics.impact()
@@ -298,6 +304,19 @@ final class NotesModel {
     audio.play(url: db.recordingURL(file)) { [weak self] in
       guard let self, self.currentlyPlayingOrRecordingId == note.id else { return }
       self.currentlyPlayingOrRecordingId = nil
+    }
+  }
+
+  /// Recordings with less audio than this are discarded on stop.
+  static let minimumDuration: TimeInterval = 1.0
+
+  /// iOS doesn't let the app record in the background, so save what's there instead of leaving
+  /// a recording that can't capture anything.
+  func appDidEnterBackground() {
+    if audio.isRecording { stopRecording(color: 0) }
+    if audio.state == .playing {
+      audio.stopPlaying()
+      currentlyPlayingOrRecordingId = nil
     }
   }
 
