@@ -48,7 +48,7 @@ final class AudioController {
     do {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(
-        .playAndRecord, mode: .spokenAudio, options: [.allowBluetooth, .defaultToSpeaker])
+        .playAndRecord, mode: .spokenAudio, options: [.allowBluetoothHFP, .defaultToSpeaker])
       configured = true
       state = .ready
     } catch {
