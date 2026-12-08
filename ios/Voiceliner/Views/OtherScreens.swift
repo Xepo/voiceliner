@@ -7,6 +7,8 @@ struct SettingsView: View {
   @Environment(AppModel.self) private var app
   @State private var locating = false
 
+  private static func ms(_ s: TimeInterval) -> String { "\(Int((s * 1000).rounded())) ms" }
+
   var body: some View {
     @Bindable var app = app
     WarmForm {
@@ -58,6 +60,17 @@ struct SettingsView: View {
           Label("Re-transcription Option", systemImage: "arrow.clockwise")
         }
         .disabled(!app.shouldTranscribe)
+      }
+      if let t = app.audio.lastStart {
+        Section {
+          LabeledContent("Touch → app", value: Self.ms(t.toHandler))
+          LabeledContent("Touch → recording shown", value: Self.ms(t.toRecordingState))
+          LabeledContent("Touch → mic live", value: t.toFirstSample.map(Self.ms) ?? "n/a")
+        } header: {
+          Text("Last Recording Start")
+        } footer: {
+          Text("how long the last press took to start recording, measured from when your finger touched the bar")
+        }
       }
       Section("About") {
         Link(destination: URL(string: "https://github.com/Xepo/voiceliner")!) {
