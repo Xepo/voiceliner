@@ -44,6 +44,7 @@ struct NotesView: View {
   @State private var moving: Note?
   @State private var highlightId: String?
   @State private var containerSize: CGSize = .zero
+  @State private var bottomInset: CGFloat = 0
   @State private var didInitialScroll = false
 
   private var outline: Outline? { app.outline(model.outlineId) }
@@ -53,11 +54,12 @@ struct NotesView: View {
       Color.appBackground.ignoresSafeArea()
       content
       if app.audio.state == .ready || app.audio.isRecording || app.audio.state == .playing {
-        RecordButton(model: model, containerSize: containerSize)
-          .padding(.bottom, 16)
+        RecordButton(model: model, containerSize: containerSize, bottomInset: bottomInset)
+          .ignoresSafeArea(edges: .bottom)
       }
     }
     .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
+    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { toolbar }
     .onDisappear { model.stopAll() }
@@ -195,7 +197,7 @@ struct NotesView: View {
 
         // Empty space under the notes; long-press it for a text note.
         Color.clear
-          .frame(height: 150)
+          .frame(height: RecordButton.barHeight + 40)
           .contentShape(Rectangle())
           .contextMenu { addTextNoteButton }
           .id(Self.bottomId)
