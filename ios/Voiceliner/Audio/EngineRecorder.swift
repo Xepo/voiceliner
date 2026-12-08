@@ -11,8 +11,9 @@ private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 ///
 /// Threading: engine control (`startEngine`, `stopEngine`, `beginRecording`, `endRecording`)
 /// runs only on `queue`, so the main thread never waits on audio hardware. `snapshot()`,
-/// `duration` and `firstSampleUptime` are lock-protected and safe from anywhere.
-final class EngineRecorder {
+/// `duration` and `firstSampleUptime` are lock-protected and safe from anywhere. That confinement
+/// is what makes the unchecked Sendable conformance hold; `onFirstBuffer` is set once at init.
+final class EngineRecorder: @unchecked Sendable {
   static let asrSampleRate: Double = 16_000
   static let prerollSeconds: Double = 0.5
 
