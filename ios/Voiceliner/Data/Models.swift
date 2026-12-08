@@ -82,6 +82,12 @@ struct Note: Identifiable, Hashable {
 
 let defaultEmoji = "🔮"
 
+private let emojiPool: [String] = emojiPoolSource.split(separator: " ").map(String.init)
+
+/// A uniformly random emoji for a new outline: any non-Smileys & Emotion emoji iOS can render
+/// (see EmojiPool.swift).
+func randomEmoji() -> String { emojiPool.randomElement() ?? defaultEmoji }
+
 extension Date {
   init(millis: Int) { self.init(timeIntervalSince1970: TimeInterval(millis) / 1000) }
   var millis: Int { Int((timeIntervalSince1970 * 1000).rounded()) }
