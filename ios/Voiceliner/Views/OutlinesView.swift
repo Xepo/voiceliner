@@ -117,7 +117,7 @@ struct OutlinesView: View {
     .onAppear { app.reloadOutlines() }
   }
 
-  private func newDraft(name: String? = nil, emoji: String = defaultEmoji) -> OutlineDraft {
+  private func newDraft(name: String? = nil, emoji: String = randomEmoji()) -> OutlineDraft {
     OutlineDraft(outlineId: nil, name: name ?? Formatters.shortDate.string(from: Date()), emoji: emoji,
                  title: "Create Outline", confirm: "create", selectAll: true)
   }
