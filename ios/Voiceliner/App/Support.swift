@@ -84,7 +84,7 @@ struct ToastOverlay: View {
           .padding(.vertical, 12)
           .background(.regularMaterial, in: Capsule())
           .shadow(radius: 6, y: 2)
-          .padding(.bottom, 110)
+          .padding(.bottom, 140)
           .padding(.horizontal, 20)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .onTapGesture { toaster.dismiss() }

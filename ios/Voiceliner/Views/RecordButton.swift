@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// Hold to record; release to save. While holding, drag up to warm the note's color and drag to
-/// either screen edge to cancel. A quick tap switches to hands-free recording; tap again to stop.
+/// Full-width bottom bar, easy to hit without looking. Hold to record; release to save. While
+/// holding, drag up to warm the note's color, or drag sideways a third of the screen to cancel.
+/// A quick tap switches to hands-free recording; tap again to stop.
 struct RecordButton: View {
   let model: NotesModel
   let containerSize: CGSize
+  /// Home-indicator inset; the bar extends under it so the whole bottom edge is hittable.
+  var bottomInset: CGFloat = 0
+
+  static let barHeight: CGFloat = 96
   @Environment(AppModel.self) private var app
 
   @State private var pressStart: Date?
@@ -37,34 +42,37 @@ struct RecordButton: View {
   }
 
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 12) {
       if state != .recording {
         Image(systemName: state == .recordingContinuously ? "stop.fill" : "mic.fill")
+          .font(.title2)
       }
-      Text(label).font(.work(size: 16, .medium))
+      Text(label).font(.work(size: 20, .medium, relativeTo: .title3))
     }
     .foregroundStyle(.white)
-    .frame(width: 200, height: 75)
+    .frame(maxWidth: .infinity)
+    .frame(height: Self.barHeight)
+    .padding(.bottom, bottomInset)
     .background {
       ZStack {
         if state == .recording {
           Circle()
             .fill(inCancelZone ? Color.warningRed : glowColor)
-            .frame(width: 280, height: 280)
-            .blur(radius: 70)
+            .frame(width: 320, height: 320)
+            .blur(radius: 80)
             .offset(translation)
             .allowsHitTesting(false)
         }
-        Capsule()
-          .fill(fill)
+        UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous)
+          .fill(fill.gradient)
           .shadow(color: state == .recordingContinuously ? Color.warmRed.opacity(0.5)
-                    : Color(r: 156, g: 103, b: 241, a: 0.36),
-                  radius: 9, y: 7)
+                    : Color(r: 156, g: 103, b: 241, a: 0.4),
+                  radius: 14, y: -2)
       }
     }
     .animation(.bouncy(duration: 0.15), value: state)
     .animation(.easeOut(duration: 0.1), value: inCancelZone)
-    .contentShape(Capsule())
+    .contentShape(Rectangle())
     .gesture(pressGesture)
     .opacity(visible ? 1 : 0)
     .allowsHitTesting(visible)
@@ -86,8 +94,7 @@ struct RecordButton: View {
         translation = v.translation
         if hypot(v.translation.width, v.translation.height) > 10 { moved = true }
         let width = containerSize.width > 0 ? containerSize.width : 400
-        let margin = width * 0.05
-        inCancelZone = app.audio.isRecording && (v.location.x < margin || v.location.x > width - margin)
+        inCancelZone = app.audio.isRecording && abs(v.translation.width) > width * 0.33
       }
       .onEnded { v in
         let held = Date().timeIntervalSince(pressStart ?? Date())
