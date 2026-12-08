@@ -12,6 +12,7 @@ enum PrefKey {
   static let lastOutline = "last_outline"
   static let locale = "transcription_locale"
   static let completedSetup = "completed_setup"
+  static let warmMic = "warm_mic"
 }
 
 // MARK: - Colors

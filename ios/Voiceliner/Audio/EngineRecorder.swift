@@ -3,21 +3,41 @@ import os
 
 private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 
-/// Records the mic with AVAudioEngine: writes AAC (.m4a) to disk and, at the same time, keeps a
-/// 16 kHz mono Float copy in memory so the in-progress audio can be transcribed live.
+/// Long-lived mic capture on AVAudioEngine. The engine can run ahead of a recording ("warm"), in
+/// which case the last `prerollSeconds` of audio are kept in a ring so a recording started on
+/// touch-down still contains the first syllable. While recording it writes AAC (.m4a) to disk and
+/// keeps a 16 kHz mono Float copy in memory for live transcription.
 final class EngineRecorder {
   static let asrSampleRate: Double = 16_000
+  static let prerollSeconds: Double = 0.5
 
-  private let engine = AVAudioEngine()
-  private var file: AVAudioFile?
-  private var converter: AVAudioConverter?
+  private var engine = AVAudioEngine()
+  private var tapFormat: AVAudioFormat?
   private let asrFormat = AVAudioFormat(
     commonFormat: .pcmFormatFloat32, sampleRate: EngineRecorder.asrSampleRate, channels: 1, interleaved: false)!
 
+  /// Called on the main queue when the engine stopped itself (route change, media reset).
+  var onEngineStopped: (() -> Void)?
+
+  // Everything below is shared with the tap thread; guarded by `lock`.
   private let lock = NSLock()
+  private var recording = false
+  private var file: AVAudioFile?
+  private var converter: AVAudioConverter?
+  private var preroll: [AVAudioPCMBuffer] = []
+  private var prerollFrames: AVAudioFrameCount = 0
   private var samples: [Float] = []
   private var framesWritten: AVAudioFramePosition = 0
   private var inputSampleRate: Double = 44_100
+  private var configObserver: NSObjectProtocol?
+
+  init() { observe(engine) }
+
+  deinit {
+    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+  }
+
+  var isEngineRunning: Bool { engine.isRunning }
 
   /// Seconds of audio written so far.
   var duration: TimeInterval {
@@ -33,46 +53,117 @@ final class EngineRecorder {
     return samples
   }
 
-  func start(writingTo url: URL) throws {
-    let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
+  /// Starts the mic if it isn't running. The audio session must already be active. Cheap no-op
+  /// when warm.
+  func startEngine() throws {
+    if engine.isRunning, tapFormat != nil { return }
+    teardownTap()
+    var format = engine.inputNode.outputFormat(forBus: 0)
+    if format.sampleRate <= 0 || format.channelCount == 0 {
+      // Stale engine from a previous route; a fresh one picks up the current input.
+      rebuildEngine()
+      format = engine.inputNode.outputFormat(forBus: 0)
+    }
     guard format.sampleRate > 0, format.channelCount > 0 else {
       throw NSError(domain: "EngineRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "no input"])
     }
+    lock.lock()
     inputSampleRate = format.sampleRate
+    preroll.removeAll()
+    prerollFrames = 0
+    lock.unlock()
+    tapFormat = format
+    engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+      self?.handle(buffer)
+    }
+    engine.prepare()
+    do {
+      try engine.start()
+    } catch {
+      teardownTap()
+      throw error
+    }
+  }
+
+  /// Stops the mic (only when not recording).
+  func stopEngine() {
+    lock.lock()
+    let busy = recording
+    lock.unlock()
+    guard !busy else { return }
+    teardownTap()
+    engine.stop()
+  }
+
+  /// Begins writing to `url`, including whatever pre-roll the warm engine has buffered.
+  func beginRecording(to url: URL) throws {
+    guard let format = tapFormat else {
+      throw NSError(domain: "EngineRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "engine not running"])
+    }
     let settings: [String: Any] = [
       AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: format.sampleRate,
       AVNumberOfChannelsKey: format.channelCount,
       AVEncoderBitRateKey: 128_000,
     ]
-    let file = try AVAudioFile(
+    let newFile = try AVAudioFile(
       forWriting: url, settings: settings, commonFormat: format.commonFormat,
       interleaved: format.isInterleaved)
-    self.file = file
-    converter = AVAudioConverter(from: format, to: asrFormat)
+    let newConverter = AVAudioConverter(from: format, to: asrFormat)
+
+    lock.lock()
+    defer { lock.unlock() }
+    file = newFile
+    converter = newConverter
     samples.removeAll(keepingCapacity: true)
     samples.reserveCapacity(Int(Self.asrSampleRate) * 60)
     framesWritten = 0
-
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-      self?.handle(buffer)
-    }
-    engine.prepare()
-    try engine.start()
+    recording = true
+    let buffered = preroll
+    preroll.removeAll()
+    prerollFrames = 0
+    for b in buffered { writeLocked(b) }
   }
 
+  /// Finalizes the file and returns the recorded duration. The engine keeps running; call
+  /// `stopEngine()` to release the mic.
+  func endRecording() -> TimeInterval {
+    lock.lock()
+    recording = false
+    file = nil  // closing the AVAudioFile finalizes the m4a
+    converter = nil
+    let d = inputSampleRate > 0 ? Double(framesWritten) / inputSampleRate : 0
+    lock.unlock()
+    return d
+  }
+
+  // MARK: Private
+
   private func handle(_ buffer: AVAudioPCMBuffer) {
+    lock.lock()
+    defer { lock.unlock() }
+    if recording {
+      writeLocked(buffer)
+      return
+    }
+    // Warm: keep a short ring of copies (the engine may reuse the tap's buffer).
+    guard let copy = Self.copy(buffer) else { return }
+    preroll.append(copy)
+    prerollFrames += copy.frameLength
+    let cap = AVAudioFrameCount(Self.prerollSeconds * inputSampleRate)
+    while prerollFrames > cap, preroll.count > 1 {
+      prerollFrames -= preroll.removeFirst().frameLength
+    }
+  }
+
+  private func writeLocked(_ buffer: AVAudioPCMBuffer) {
     do {
       try file?.write(from: buffer)
     } catch {
       log.error("write failed: \(String(describing: error))")
     }
-    let converted = convert(buffer)
-    lock.lock()
     framesWritten += AVAudioFramePosition(buffer.frameLength)
-    if let converted { samples.append(contentsOf: converted) }
-    lock.unlock()
+    if let converted = convert(buffer) { samples.append(contentsOf: converted) }
   }
 
   private func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {
@@ -95,14 +186,43 @@ final class EngineRecorder {
     return Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
   }
 
-  /// Stops capture and finalizes the file. Returns the recorded duration.
-  func stop() -> TimeInterval {
-    engine.inputNode.removeTap(onBus: 0)
+  private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
+      return nil
+    }
+    out.frameLength = buffer.frameLength
+    let src = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffer.audioBufferList))
+    let dst = UnsafeMutableAudioBufferListPointer(out.mutableAudioBufferList)
+    for (s, d) in zip(src, dst) {
+      guard let sp = s.mData, let dp = d.mData else { continue }
+      memcpy(dp, sp, Int(min(s.mDataByteSize, d.mDataByteSize)))
+    }
+    return out
+  }
+
+  private func teardownTap() {
+    if tapFormat != nil { engine.inputNode.removeTap(onBus: 0) }
+    tapFormat = nil
+  }
+
+  private func rebuildEngine() {
+    teardownTap()
     engine.stop()
-    let d = duration
-    file = nil  // closing the AVAudioFile finalizes the m4a
-    converter = nil
-    return d
+    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+    engine = AVAudioEngine()
+    observe(engine)
+  }
+
+  private func observe(_ engine: AVAudioEngine) {
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      log.info("engine configuration changed")
+      // The engine has stopped; the tap's format may no longer match the hardware.
+      self.teardownTap()
+      self.onEngineStopped?()
+    }
   }
 }
 

@@ -34,6 +34,8 @@ struct NotesView: View {
   @Environment(AppModel.self) private var app
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var onScreen = false
 
   @State private var noteDraft: NoteDraft?
   @State private var outlineDraft: OutlineDraft?
@@ -48,6 +50,9 @@ struct NotesView: View {
   @State private var didInitialScroll = false
 
   private var outline: Outline? { app.outline(model.outlineId) }
+
+  /// Mic stays hot only while this screen is visible in the foreground (and the setting is on).
+  private var wantsWarmMic: Bool { app.warmMic && onScreen && scenePhase == .active }
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -80,7 +85,13 @@ struct NotesView: View {
     .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { toolbar }
-    .onDisappear { model.stopAll() }
+    .background(InteractivePopDisabler())
+    .onAppear { onScreen = true }
+    .onDisappear {
+      onScreen = false
+      model.stopAll()
+    }
+    .onChange(of: wantsWarmMic, initial: true) { _, on in app.audio.setWarm(on) }
     .onChange(of: outline == nil) { _, gone in
       if gone { app.path.removeAll() }
     }

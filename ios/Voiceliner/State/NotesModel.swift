@@ -136,8 +136,8 @@ final class NotesModel {
       parent = last.parentNoteId
     }
     let note = Note(id: id, outlineId: outlineId, parentNoteId: parent, filePath: "\(id).m4a")
+    Haptics.impact()  // before the audio spin-up so the press feels instant even when cold
     guard audio.startRecording(to: db.recordingURL(note.filePath!)) else { return }
-    Haptics.impact()
     recordingNote = note
     currentlyPlayingOrRecordingId = id
     startLiveTranscription()

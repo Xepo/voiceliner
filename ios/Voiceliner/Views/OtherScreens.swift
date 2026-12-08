@@ -37,6 +37,15 @@ struct SettingsView: View {
         }
       }
       Section {
+        Toggle(isOn: $app.warmMic) {
+          Label("Instant Recording", systemImage: "bolt.fill")
+        }
+      } header: {
+        Text("Recording")
+      } footer: {
+        Text("keeps the mic ready while an outline is open, so holding the bar starts recording right away and catches the half second before you pressed. the orange mic dot shows and other audio pauses while an outline is open.")
+      }
+      Section {
         Toggle(isOn: Binding(get: { app.shouldLocate }, set: { v in toggleLocation(v) })) {
           Label("Attach Location", systemImage: "mappin.and.ellipse")
         }
