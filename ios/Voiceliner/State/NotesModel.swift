@@ -302,7 +302,6 @@ final class NotesModel {
       newParent = prev.id
     }
     guard newParent != note.id else { return }
-    Haptics.impact()
     notes[i].parentNoteId = newParent
     persistLinks()
   }
@@ -310,7 +309,6 @@ final class NotesModel {
   /// Swipe left: move up one level; later siblings become this note's children's peers.
   func outdent(_ note: Note) {
     guard let i = indexById[note.id], i > 0 else { return }
-    Haptics.impact()
     let oldParent = note.parentNoteId
     let grandParent = oldParent.flatMap { self.note($0)?.parentNoteId }
     var all = notes

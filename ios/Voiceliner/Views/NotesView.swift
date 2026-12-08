@@ -183,22 +183,13 @@ struct NotesView: View {
             isHighlighted: highlightId == note.id,
             model: model,
             actions: actions)
+          .swipeToIndent(enabled: model.canIndent(note),
+                         onIndent: { model.indent(note) },
+                         onOutdent: { model.outdent(note) })
           .id(note.id)
           .listRowInsets(EdgeInsets(top: 3, leading: 10 + 30 * CGFloat(min(depth, 5)), bottom: 3, trailing: 10))
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
-          .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if model.canIndent(note) {
-              Button { model.indent(note) } label: { Label("indent", systemImage: "arrow.right") }
-                .tint(.classicPurple)
-            }
-          }
-          .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if model.canIndent(note) {
-              Button { model.outdent(note) } label: { Label("outdent", systemImage: "arrow.left") }
-                .tint(.basePurple)
-            }
-          }
         }
         .onMove { model.move(visible: visible, from: $0, to: $1) }
 
