@@ -42,6 +42,8 @@ final class AppModel {
   var shouldTranscribe: Bool { didSet { defaults.set(shouldTranscribe, forKey: PrefKey.shouldTranscribe) } }
   var shouldLocate: Bool { didSet { defaults.set(shouldLocate, forKey: PrefKey.shouldLocate) } }
   var locale: String { didSet { defaults.set(locale, forKey: PrefKey.locale) } }
+  /// Keep the mic hot on the notes screen so recording starts instantly (with pre-roll).
+  var warmMic: Bool { didSet { defaults.set(warmMic, forKey: PrefKey.warmMic) } }
 
   private let defaults = UserDefaults.standard
 
@@ -58,6 +60,7 @@ final class AppModel {
       PrefKey.allowRetranscription: false,
       PrefKey.shouldLocate: false,
       PrefKey.locale: "en",
+      PrefKey.warmMic: true,
     ])
     showArchived = defaults.bool(forKey: PrefKey.showArchived)
     showCompleted = defaults.bool(forKey: PrefKey.showCompleted)
@@ -65,6 +68,7 @@ final class AppModel {
     shouldTranscribe = defaults.bool(forKey: PrefKey.shouldTranscribe)
     shouldLocate = defaults.bool(forKey: PrefKey.shouldLocate)
     locale = defaults.string(forKey: PrefKey.locale) ?? "en"
+    warmMic = defaults.bool(forKey: PrefKey.warmMic)
     showSetup = !defaults.bool(forKey: PrefKey.completedSetup)
 
     reloadOutlines()
