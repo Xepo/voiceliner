@@ -34,6 +34,7 @@ struct NotesView: View {
   @Environment(AppModel.self) private var app
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
 
   @State private var noteDraft: NoteDraft?
   @State private var outlineDraft: OutlineDraft?
@@ -82,6 +83,9 @@ struct NotesView: View {
     .toolbar { toolbar }
     .background(InteractivePopDisabler())
     .onDisappear { model.stopAll() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .background { model.appDidEnterBackground() }
+    }
     .onChange(of: outline == nil) { _, gone in
       if gone { app.path.removeAll() }
     }

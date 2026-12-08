@@ -301,6 +301,16 @@ final class NotesModel {
     }
   }
 
+  /// iOS doesn't let the app record in the background, so save what's there instead of leaving
+  /// a recording that can't capture anything.
+  func appDidEnterBackground() {
+    if audio.isRecording { stopRecording(color: 0) }
+    if audio.state == .playing {
+      audio.stopPlaying()
+      currentlyPlayingOrRecordingId = nil
+    }
+  }
+
   func stopAll() {
     if audio.state == .recordingContinuously { stopRecording(color: 0) }
     if audio.state == .playing {
