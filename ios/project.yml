@@ -28,7 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Voiceliner
-        PRODUCT_BUNDLE_IDENTIFIER: com.dv.voiceliner
+        PRODUCT_BUNDLE_IDENTIFIER: com.dv.voiceliner2
         INFOPLIST_FILE: Voiceliner/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -37,4 +37,4 @@ targets:
         ENABLE_PREVIEWS: YES
       configs:
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: com.dv.voiceliner.debug
+          PRODUCT_BUNDLE_IDENTIFIER: com.dv.voiceliner2.debug

@@ -2,7 +2,7 @@ import AVFoundation
 import Observation
 import os
 
-private let log = Logger(subsystem: "com.dv.voiceliner", category: "audio")
+private let log = Logger(subsystem: "com.dv.voiceliner2", category: "audio")
 
 enum PlayerState: Equatable {
   case notLoaded, noPermission, notReady, error, ready, playing, recording, recordingContinuously

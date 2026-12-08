@@ -1,4 +1,4 @@
-app_identifier(ENV["APP_IDENTIFIER"] || "com.dv.voiceliner") # The bundle identifier of your app
+app_identifier(ENV["APP_IDENTIFIER"] || "com.dv.voiceliner2") # The bundle identifier of your app
 team_id(ENV["TEAM_ID"] || "2YF55T2BFY") # Developer Portal Team ID
 apple_id(ENV["APPLE_ID"]) if ENV["APPLE_ID"] # only needed by the *_local lanes
 
