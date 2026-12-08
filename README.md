@@ -42,6 +42,10 @@ Layout (`ios/Voiceliner/`):
 
 ## Deploying
 
+From a Mac, `./scripts/testflight.sh` archives this checkout and uploads it to TestFlight in one
+command. It signs with the Apple ID in Xcode and uploads with an App Store Connect API key; setup
+is in the script's header comment.
+
 CI (`.github/workflows/prerelease_ios.yml`, on a GitHub prerelease or manual dispatch) builds and
 uploads to TestFlight. iOS signs with Xcode automatic signing via the App Store Connect API key, so
 no fastlane match repo is needed; bundle id and team id live in `ios/fastlane/Appfile`.
