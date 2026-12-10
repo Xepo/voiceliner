@@ -47,6 +47,8 @@ struct NotesView: View {
   @State private var containerSize: CGSize = .zero
   @State private var bottomInset: CGFloat = 0
   @State private var didInitialScroll = false
+  /// Extra height for the bottom spacer so it fills the screen below a short list.
+  @State private var spacerFill: CGFloat = 0
 
   private var outline: Outline? { app.outline(model.outlineId) }
 
@@ -196,6 +198,12 @@ struct NotesView: View {
   private var notesList: some View {
     let visible = model.visibleNotes(showCompleted: app.showCompleted)
     let actions = rowActions
+    // Where the next recording goes: under the last visible note before its slot, or (when it goes
+    // to the end) at the top of the bottom spacer.
+    let slot = model.nextRecordingSlot(at: .now)
+    let markerAnchorId = slot.index < model.notes.count
+      ? visible.last(where: { (model.index(of: $0.id) ?? .max) < slot.index })?.id
+      : nil
     return ScrollViewReader { proxy in
       List {
         ForEach(visible) { note in
@@ -211,19 +219,40 @@ struct NotesView: View {
           .swipeToIndent(enabled: model.canIndent(note),
                          onIndent: { model.indent(note) },
                          onOutdent: { model.outdent(note) })
+          .overlay(alignment: .bottomLeading) {
+            if note.id == markerAnchorId {
+              // In the 6pt gap under this row, at the new note's indent.
+              InsertionMarker()
+                .offset(x: Self.indent(slot.depth) - Self.indent(depth), y: InsertionMarker.height + 1.5)
+            }
+          }
           .id(note.id)
-          .listRowInsets(EdgeInsets(top: 3, leading: 10 + 30 * CGFloat(min(depth, 5)), bottom: 3, trailing: 10))
+          .listRowInsets(EdgeInsets(top: 3, leading: Self.indent(depth), bottom: 3, trailing: 10))
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
         }
         .onMove { model.move(visible: visible, from: $0, to: $1) }
 
-        // Empty space under the notes; long-press it for a text note.
+        // Empty space under the notes: tap it to send new notes back to the bottom, long-press it
+        // for a text note.
         Color.clear
-          .frame(height: RecordButton.barHeight + 40)
+          .frame(height: RecordButton.barHeight + 40 + spacerFill)
+          .overlay(alignment: .topLeading) {
+            if markerAnchorId == nil {
+              // The follow-up rule depends on the last note's age, so re-check it as time passes.
+              SwiftUI.TimelineView(.periodic(from: .now, by: 10)) { t in
+                InsertionMarker()
+                  .padding(.leading, Self.indent(model.nextRecordingSlot(at: t.date).depth))
+              }
+            }
+          }
           .contentShape(Rectangle())
+          .onTapGesture {
+            withAnimation(.snappy(duration: 0.25)) { model.clearInsertionParent() }
+          }
           .contextMenu { addTextNoteButton }
           .id(Self.bottomId)
+          .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
           .moveDisabled(true)
@@ -231,6 +260,13 @@ struct NotesView: View {
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
       .defaultScrollAnchor(.bottom)
+      .onScrollGeometryChange(for: CGFloat.self) { g in
+        // Empty height under the content; negative once the list scrolls.
+        g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom - g.contentSize.height
+      } action: { _, slack in
+        let fill = max(0, (spacerFill + slack).rounded(.down))
+        if abs(fill - spacerFill) >= 1 { spacerFill = fill }
+      }
       .onChange(of: model.scrollToBottomToken) {
         withAnimation(.snappy) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
       }
@@ -252,6 +288,9 @@ struct NotesView: View {
   }
 
   private static let bottomId = "__bottom__"
+
+  /// Leading inset of a row at `depth`.
+  static func indent(_ depth: Int) -> CGFloat { 10 + 30 * CGFloat(min(depth, 5)) }
 
   // MARK: Toolbar
 
@@ -303,5 +342,18 @@ struct NotesView: View {
       }
       .accessibilityLabel("outline options")
     }
+  }
+}
+
+/// A small dash marking where the next note will be inserted.
+struct InsertionMarker: View {
+  static let height: CGFloat = 3
+
+  var body: some View {
+    Capsule()
+      .fill(Color.classicPurple.opacity(0.45))
+      .frame(width: 28, height: Self.height)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 }
