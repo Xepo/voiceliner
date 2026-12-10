@@ -237,6 +237,12 @@ struct NotesView: View {
         // for a text note.
         Color.clear
           .frame(height: RecordButton.barHeight + 40 + spacerFill)
+          .contentShape(Rectangle())
+          .onTapGesture {
+            withAnimation(.snappy(duration: 0.25)) { model.clearInsertionParent() }
+          }
+          .contextMenu { addTextNoteButton }
+          // After the context menu, so the long-press preview doesn't carry the marker.
           .overlay(alignment: .topLeading) {
             if markerAnchorId == nil {
               // The follow-up rule depends on the last note's age, so re-check it as time passes.
@@ -246,11 +252,6 @@ struct NotesView: View {
               }
             }
           }
-          .contentShape(Rectangle())
-          .onTapGesture {
-            withAnimation(.snappy(duration: 0.25)) { model.clearInsertionParent() }
-          }
-          .contextMenu { addTextNoteButton }
           .id(Self.bottomId)
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
