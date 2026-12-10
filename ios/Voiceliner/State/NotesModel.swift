@@ -110,6 +110,26 @@ final class NotesModel {
     return (expandedId, end)
   }
 
+  /// A recording started within 2 minutes of the last note joins it as a sibling.
+  private func followUpParent(at now: Date) -> String? {
+    guard let last = notes.last, now.timeIntervalSince(last.dateCreated) < 120, !last.isComplete
+    else { return nil }
+    return last.parentNoteId
+  }
+
+  /// Where the next recording will land, for the insertion marker: the index in `notes` it'll be
+  /// inserted at and the depth it'll have.
+  func nextRecordingSlot(at now: Date) -> (index: Int, depth: Int) {
+    if let ins = insertionParentAndIndex(), let parent = ins.parent, let p = note(parent) {
+      return (ins.index, depth(of: p) + 1)
+    }
+    // A follow-up sits at the last note's level (its parent is the last note's parent).
+    if followUpParent(at: now) != nil, let last = notes.last { return (notes.count, depth(of: last)) }
+    return (notes.count, 0)
+  }
+
+  func clearInsertionParent() { currentlyExpandedId = nil }
+
   func createTextNote(_ text: String, color: Int) {
     var note = Note(id: UUID().uuidString.lowercased(), outlineId: outlineId, transcript: text,
                     transcribed: true, color: color)
@@ -135,11 +155,8 @@ final class NotesModel {
     guard currentlyPlayingOrRecordingId == nil, audio.state == .ready else { return }
     let id = UUID().uuidString.lowercased()
     // A follow-up recorded within 2 minutes of the last note joins it as a sibling.
-    var parent: String?
-    if let last = notes.last, Date().timeIntervalSince(last.dateCreated) < 120, !last.isComplete {
-      parent = last.parentNoteId
-    }
-    let note = Note(id: id, outlineId: outlineId, parentNoteId: parent, filePath: "\(id).m4a")
+    let note = Note(id: id, outlineId: outlineId, parentNoteId: followUpParent(at: Date()),
+                    filePath: "\(id).m4a")
     Haptics.impact()
     // Returns immediately; the mic comes up on the audio queue.
     let started = audio.startRecording(to: db.recordingURL(note.filePath!), touchUptime: touchUptime) {
