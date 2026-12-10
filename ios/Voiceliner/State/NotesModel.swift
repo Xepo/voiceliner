@@ -100,11 +100,14 @@ final class NotesModel {
 
   // MARK: Creating
 
+  /// With a note expanded, new notes become its last child: inserted after its whole subtree, so
+  /// successive notes stay in the order they were made.
   private func insertionParentAndIndex() -> (parent: String?, index: Int)? {
-    if let expandedId = currentlyExpandedId, let i = indexById[expandedId], !notes[i].isComplete {
-      return (expandedId, i + 1)
-    }
-    return nil
+    guard let expandedId = currentlyExpandedId, let i = indexById[expandedId], !notes[i].isComplete
+    else { return nil }
+    var end = i + 1
+    while end < notes.count, isDescendant(notes[end], of: expandedId) { end += 1 }
+    return (expandedId, end)
   }
 
   func createTextNote(_ text: String, color: Int) {
