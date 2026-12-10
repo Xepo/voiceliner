@@ -236,7 +236,8 @@ struct NotesView: View {
         // Empty space under the notes: tap it to send new notes back to the bottom, long-press it
         // for a text note.
         Color.clear
-          .frame(height: RecordButton.barHeight + 40 + spacerFill)
+          // The record bar covers barHeight + the bottom safe area; leave a 60pt target above it.
+          .frame(height: RecordButton.barHeight + bottomInset + 60 + spacerFill)
           .contentShape(Rectangle())
           .onTapGesture {
             withAnimation(.snappy(duration: 0.25)) { model.clearInsertionParent() }
