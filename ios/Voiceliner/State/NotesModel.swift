@@ -327,6 +327,13 @@ final class NotesModel {
     }
   }
 
+  /// The record bar's stop button while a note plays.
+  func stopPlayback() {
+    guard audio.state == .playing else { return }
+    audio.stopPlaying()
+    currentlyPlayingOrRecordingId = nil
+  }
+
   /// Recordings with less audio than this are discarded on stop.
   static let minimumDuration: TimeInterval = 1.0
 
@@ -334,18 +341,12 @@ final class NotesModel {
   /// a recording that can't capture anything.
   func appDidEnterBackground() {
     if audio.isRecording { stopRecording(color: 0) }
-    if audio.state == .playing {
-      audio.stopPlaying()
-      currentlyPlayingOrRecordingId = nil
-    }
+    stopPlayback()
   }
 
   func stopAll() {
     if audio.state == .recordingContinuously { stopRecording(color: 0) }
-    if audio.state == .playing {
-      audio.stopPlaying()
-      currentlyPlayingOrRecordingId = nil
-    }
+    stopPlayback()
   }
 
   // MARK: Editing

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Full-width bottom bar, easy to hit without looking. Hold to record; release to save. While
 /// holding, drag up to warm the note's color, or drag sideways a third of the screen to cancel.
-/// A quick tap switches to hands-free recording; tap again to stop.
+/// A quick tap switches to hands-free recording; tap again to stop. While a note is playing, the
+/// bar becomes a stop button: touching it stops playback and it goes back to recording.
 struct RecordButton: View {
   let model: NotesModel
   let containerSize: CGSize
@@ -21,7 +22,9 @@ struct RecordButton: View {
   private static let holdThreshold: TimeInterval = 0.5
 
   private var state: PlayerState { app.audio.state }
-  private var visible: Bool { state == .ready || state == .recording || state == .recordingContinuously }
+  private var visible: Bool {
+    state == .ready || state == .playing || state == .recording || state == .recordingContinuously
+  }
 
   private var fill: Color {
     if inCancelZone { return .warningRed }
@@ -36,6 +39,7 @@ struct RecordButton: View {
   private var label: String {
     switch state {
     case .recordingContinuously: return "tap to stop"
+    case .playing: return "tap to stop playing"
     case .recording: return inCancelZone ? "release to cancel" : "recording"
     default: return "hold to record"
     }
@@ -44,7 +48,7 @@ struct RecordButton: View {
   var body: some View {
     HStack(spacing: 12) {
       if state != .recording {
-        Image(systemName: state == .recordingContinuously ? "stop.fill" : "mic.fill")
+        Image(systemName: state == .recordingContinuously || state == .playing ? "stop.fill" : "mic.fill")
           .font(.title2)
       }
       Text(label).font(.work(size: 20, .medium, relativeTo: .title3))
@@ -90,7 +94,13 @@ struct RecordButton: View {
     moved = false
     translation = .zero
     wasContinuousAtPress = state == .recordingContinuously
-    if state == .ready { model.startRecording(touchUptime: uptime) }
+    switch state {
+    case .ready: model.startRecording(touchUptime: uptime)
+    // Stop on touch-down, like recording starts; the rest of the press then does nothing
+    // because nothing is recording.
+    case .playing: model.stopPlayback()
+    default: break
+    }
   }
 
   private func pressMoved(_ t: CGSize) {
