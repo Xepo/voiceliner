@@ -3,11 +3,12 @@ import os
 
 private let log = Logger(subsystem: "com.dv.voiceliner2", category: "recorder")
 
-/// Long-lived mic capture on AVAudioEngine (the engine object is reused between recordings). Any
-/// audio that arrives between the engine starting and the file opening is kept in a short
-/// pre-roll ring (at most `prerollSeconds`) and flushed into the file, so nothing is lost. While
-/// recording it writes AAC (.m4a) to disk and keeps a 16 kHz mono Float copy in memory for live
-/// transcription.
+/// Long-lived mic capture on AVAudioEngine. Between recordings the engine is paused, not stopped:
+/// the mic hardware is off, but the tap and prepared I/O unit stay, so the next start only has to
+/// restart the hardware. Any audio that arrives between the engine starting and the file opening
+/// is kept in a short pre-roll ring (at most `prerollSeconds`) and flushed into the file, so
+/// nothing is lost. While recording it writes AAC (.m4a) to disk and keeps a 16 kHz mono Float
+/// copy in memory for live transcription.
 ///
 /// Threading: engine control (`startEngine`, `stopEngine`, `beginRecording`, `endRecording`)
 /// runs only on `queue`, so the main thread never waits on audio hardware. `snapshot()`,
@@ -19,6 +20,8 @@ final class EngineRecorder: @unchecked Sendable {
 
   private var engine = AVAudioEngine()
   private var tapFormat: AVAudioFormat?
+  /// Input format of the file being written (queue-confined, like `tapFormat`).
+  private var recordingFormat: AVAudioFormat?
   private let asrFormat = AVAudioFormat(
     commonFormat: .pcmFormatFloat32, sampleRate: EngineRecorder.asrSampleRate, channels: 1, interleaved: false)!
 
@@ -50,8 +53,6 @@ final class EngineRecorder: @unchecked Sendable {
     if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
   }
 
-  var isEngineRunning: Bool { engine.isRunning }
-
   /// Seconds of audio written so far.
   var duration: TimeInterval {
     lock.lock()
@@ -66,11 +67,34 @@ final class EngineRecorder: @unchecked Sendable {
     return samples
   }
 
-  /// Starts the mic if it isn't running. The audio session must already be active. No-op when
-  /// already running.
-  func startEngine() throws {
-    if engine.isRunning, tapFormat != nil { return }
+  /// How `startEngine()` got the mic going.
+  enum StartPath { case alreadyRunning, resumed, cold }
+
+  /// Starts the mic if it isn't running. The audio session must already be active.
+  ///
+  /// After `pauseEngine()` the engine keeps its tap and prepared I/O unit, so this only restarts
+  /// the hardware (`.resumed`). The full install-prepare-start (`.cold`) runs the first time,
+  /// after a route or configuration change, after `stopEngine()`, or if the input format moved.
+  @discardableResult
+  func startEngine() throws -> StartPath {
+    if engine.isRunning, tapFormat != nil { return .alreadyRunning }
+    let format = engine.inputNode.outputFormat(forBus: 0)
+    if let tapFormat, tapFormat == format, format.sampleRate > 0 {
+      resetCaptureState(sampleRate: format.sampleRate)
+      do {
+        try engine.start()
+        return .resumed
+      } catch {
+        log.error("resume failed, starting cold: \(String(describing: error))")
+      }
+    }
+    try startCold()
+    return .cold
+  }
+
+  private func startCold() throws {
     teardownTap()
+    engine.stop()
     var format = engine.inputNode.outputFormat(forBus: 0)
     if format.sampleRate <= 0 || format.channelCount == 0 {
       // Stale engine from a previous route; a fresh one picks up the current input.
@@ -80,12 +104,7 @@ final class EngineRecorder: @unchecked Sendable {
     guard format.sampleRate > 0, format.channelCount > 0 else {
       throw NSError(domain: "EngineRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "no input"])
     }
-    lock.lock()
-    inputSampleRate = format.sampleRate
-    preroll.removeAll()
-    prerollFrames = 0
-    firstBufferUptime = nil
-    lock.unlock()
+    resetCaptureState(sampleRate: format.sampleRate)
     tapFormat = format
     engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
       self?.handle(buffer, at: when)
@@ -99,7 +118,49 @@ final class EngineRecorder: @unchecked Sendable {
     }
   }
 
-  /// Stops the mic (only when not recording).
+  /// Restarts the mic from scratch while a recording stays open: for when a resumed engine
+  /// reports running but delivers no audio. The file and samples so far are kept. Does nothing
+  /// once the recording has ended, so it never turns the mic back on by itself.
+  func restartCold() throws {
+    lock.lock()
+    let busy = recording
+    lock.unlock()
+    guard busy else { return }
+    guard canResumeRecording(with: engine.inputNode.outputFormat(forBus: 0)) else {
+      throw NSError(domain: "EngineRecorder", code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "input format changed mid-recording"])
+    }
+    try startCold()
+  }
+
+  /// Whether audio in `format` can go into the file being written.
+  private func canResumeRecording(with format: AVAudioFormat) -> Bool {
+    guard let recordingFormat else { return true }
+    return recordingFormat == format
+  }
+
+  private func resetCaptureState(sampleRate: Double) {
+    lock.lock()
+    inputSampleRate = sampleRate
+    preroll.removeAll()
+    prerollFrames = 0
+    firstBufferUptime = nil
+    lock.unlock()
+  }
+
+  /// Stops the mic hardware (the mic indicator goes off and nothing is captured) but keeps the
+  /// tap and the prepared I/O unit, so the next `startEngine()` only has to restart the
+  /// hardware. Only when not recording.
+  func pauseEngine() {
+    lock.lock()
+    let busy = recording
+    lock.unlock()
+    guard !busy, engine.isRunning else { return }
+    engine.pause()
+  }
+
+  /// Stops the mic and releases the prepared engine (only when not recording). The next start
+  /// is a cold one.
   func stopEngine() {
     lock.lock()
     let busy = recording
@@ -107,6 +168,15 @@ final class EngineRecorder: @unchecked Sendable {
     guard !busy else { return }
     teardownTap()
     engine.stop()
+  }
+
+  /// Throws away the engine after media services reset; the old one can't be used again.
+  func resetEngine() {
+    lock.lock()
+    let busy = recording
+    lock.unlock()
+    guard !busy else { return }
+    rebuildEngine()
   }
 
   /// Begins writing to `url`, including whatever pre-roll the running engine has buffered.
@@ -124,6 +194,7 @@ final class EngineRecorder: @unchecked Sendable {
       forWriting: url, settings: settings, commonFormat: format.commonFormat,
       interleaved: format.isInterleaved)
     let newConverter = AVAudioConverter(from: format, to: asrFormat)
+    recordingFormat = format
 
     lock.lock()
     defer { lock.unlock() }
@@ -142,6 +213,7 @@ final class EngineRecorder: @unchecked Sendable {
   /// Finalizes the file and returns the recorded duration. The engine keeps running; call
   /// `stopEngine()` to release the mic.
   func endRecording() -> TimeInterval {
+    recordingFormat = nil
     lock.lock()
     recording = false
     file = nil  // closing the AVAudioFile finalizes the m4a
@@ -240,6 +312,31 @@ final class EngineRecorder: @unchecked Sendable {
     tapFormat = nil
   }
 
+  /// The engine stops itself on a configuration change (route, sample rate, media reset) and its
+  /// I/O unit may no longer match the hardware. A recording in progress is restarted cold so it
+  /// keeps capturing when the input format allows it; otherwise the next start is a cold one.
+  private func configurationChanged() {
+    if engine.isRunning, let tapFormat, tapFormat == engine.inputNode.outputFormat(forBus: 0) {
+      return  // already restarted against the new configuration
+    }
+    lock.lock()
+    let busy = recording
+    lock.unlock()
+    if busy, canResumeRecording(with: engine.inputNode.outputFormat(forBus: 0)) {
+      // Same input format as the open file: pick the recording back up. (A different format,
+      // e.g. a switch to a Bluetooth headset mic, can't go into the same file.)
+      do {
+        try startCold()
+        log.info("restarted mic after configuration change")
+      } catch {
+        log.error("mic restart after configuration change failed: \(String(describing: error))")
+      }
+    } else {
+      teardownTap()
+      engine.stop()
+    }
+  }
+
   private func rebuildEngine() {
     teardownTap()
     engine.stop()
@@ -254,8 +351,7 @@ final class EngineRecorder: @unchecked Sendable {
     ) { [weak self] _ in
       guard let self else { return }
       log.info("engine configuration changed")
-      // The engine has stopped; the tap's format may no longer match the hardware.
-      self.queue.async { self.teardownTap() }
+      self.queue.async { self.configurationChanged() }
     }
   }
 }
