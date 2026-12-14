@@ -4,8 +4,11 @@ struct OutlineEditorSheet: View {
   let draft: OutlineDraft
   let onSubmit: (String, String) -> Void
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(AppModel.self) private var app
   @State private var name: String
   @State private var emoji: String
+  @State private var dictation = TitleDictation()
 
   init(draft: OutlineDraft, onSubmit: @escaping (String, String) -> Void) {
     self.draft = draft
@@ -16,7 +19,7 @@ struct OutlineEditorSheet: View {
 
   private func submit() {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !trimmed.isEmpty, !dictation.isBusy else { return }
     dismiss()
     onSubmit(trimmed, emoji.isEmpty ? defaultEmoji : emoji)
   }
@@ -32,8 +35,13 @@ struct OutlineEditorSheet: View {
           Text("tap to pick an emoji").frame(maxWidth: .infinity)
         }
         Section {
-          FocusTextField(text: $name, placeholder: "Outline Title", capitalization: .words,
-                         autofocus: true, selectAll: draft.selectAll, onSubmit: submit)
+          HStack(spacing: 10) {
+            FocusTextField(text: $name, placeholder: "Outline Title", capitalization: .words,
+                           autofocus: true, selectAll: draft.selectAll, onSubmit: submit)
+            DictateTitleButton(text: $name, dictation: dictation)
+          }
+        } footer: {
+          TitleDictationStatus(dictation: dictation)
         }
       }
       .navigationTitle(draft.title)
@@ -42,10 +50,19 @@ struct OutlineEditorSheet: View {
         ToolbarItem(placement: .cancellationAction) { Button("cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button(draft.confirm, action: submit)
-            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.isBusy)
         }
       }
     }
+    // iOS can't record in the background, and other screens can stop the mic (the notes screen
+    // does when the app leaves the foreground): keep what was said so far.
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .background { dictation.finish(app: app) }
+    }
+    .onChange(of: app.audio.isRecording) { _, recording in
+      if !recording { dictation.finish(app: app) }
+    }
+    .onDisappear { dictation.cancel(app: app) }
     .presentationDetents([.medium])
     .presentationBackground(Color.appBackground)
     .interactiveDismissDisabled()

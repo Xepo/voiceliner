@@ -233,6 +233,27 @@ final class AudioController {
   /// 16 kHz mono samples of the recording in progress (empty when not recording).
   func liveSamples() -> [Float] { isRecording ? recorder.snapshot() : [] }
 
+  /// While recording, re-transcribes the audio so far every ~1.2 s (Parakeet runs far faster than
+  /// realtime on the Neural Engine) and hands each non-empty result to `onText`. Only runs once the
+  /// model is loaded; never triggers a download. Ends by itself when recording stops; cancel the
+  /// task to end it sooner.
+  func liveTranscription(locale: String, onText: @escaping @MainActor (String) -> Void) -> Task<Void, Never> {
+    let minSamples = Int(EngineRecorder.asrSampleRate * 0.6)
+    let maxSamples = Int(EngineRecorder.asrSampleRate * 120)
+    return Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard let self, !Task.isCancelled, self.isRecording else { return }
+        guard await ParakeetTranscriber.shared.isLoaded else { continue }
+        var samples = self.liveSamples()
+        guard samples.count >= minSamples else { continue }
+        if samples.count > maxSamples { samples = Array(samples.suffix(maxSamples)) }
+        let text = try? await ParakeetTranscriber.shared.transcribe(samples: samples, locale: locale)
+        if let text, !text.isEmpty, !Task.isCancelled, self.isRecording { onText(text) }
+      }
+    }
+  }
+
   func setContinuousRecording() {
     if state == .recording { state = .recordingContinuously }
   }

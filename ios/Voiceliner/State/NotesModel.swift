@@ -168,27 +168,13 @@ final class NotesModel {
     startLiveTranscription()
   }
 
-  /// While recording, re-transcribes the audio so far every ~1.2 s (Parakeet runs far faster than
-  /// realtime on the Neural Engine). Only runs once the model is loaded; never triggers a download.
+  /// Live preview of the recording in progress (see `AudioController.liveTranscription`).
   private func startLiveTranscription() {
     liveTask?.cancel()
     liveTranscript = ""
     guard app.shouldTranscribe else { return }
-    let minSamples = Int(EngineRecorder.asrSampleRate * 0.6)
-    let maxSamples = Int(EngineRecorder.asrSampleRate * 120)
-    liveTask = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(1200))
-        guard let self, !Task.isCancelled, self.audio.isRecording else { return }
-        guard await ParakeetTranscriber.shared.isLoaded else { continue }
-        var samples = self.audio.liveSamples()
-        guard samples.count >= minSamples else { continue }
-        if samples.count > maxSamples { samples = Array(samples.suffix(maxSamples)) }
-        let text = try? await ParakeetTranscriber.shared.transcribe(samples: samples, locale: self.app.locale)
-        if let text, !text.isEmpty, !Task.isCancelled, self.audio.isRecording {
-          self.liveTranscript = text
-        }
-      }
+    liveTask = audio.liveTranscription(locale: app.locale) { [weak self] text in
+      self?.liveTranscript = text
     }
   }
 
