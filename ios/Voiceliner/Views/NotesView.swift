@@ -233,14 +233,14 @@ struct NotesView: View {
         }
         .onMove { model.move(visible: visible, from: $0, to: $1) }
 
-        // Empty space under the notes: tap it to send new notes back to the bottom, long-press it
-        // for a text note.
+        // Empty space under the notes: tap it to send new notes back to the bottom at root level,
+        // long-press it for a text note.
         Color.clear
           // The record bar covers barHeight + the bottom safe area; leave a 60pt target above it.
           .frame(height: RecordButton.barHeight + bottomInset + 60 + spacerFill)
           .contentShape(Rectangle())
           .onTapGesture {
-            withAnimation(.snappy(duration: 0.25)) { model.clearInsertionParent() }
+            withAnimation(.snappy(duration: 0.25)) { model.insertNextAtBottomRoot() }
           }
           .contextMenu { addTextNoteButton }
           // After the context menu, so the long-press preview doesn't carry the marker.

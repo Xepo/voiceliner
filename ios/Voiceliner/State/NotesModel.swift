@@ -25,6 +25,10 @@ final class NotesModel {
   /// Bumped when a note is appended at the bottom, so the list scrolls to it.
   private(set) var scrollToBottomToken = 0
 
+  /// Set when the user taps below the notes: the id of the then-last note, whose 2-minute
+  /// follow-up is skipped so the next note lands at root level. Lapses once another note is added.
+  private var followUpSkippedAfter: String?
+
   private var transcriptionChain: Task<Void, Never>?
 
   /// Live preview of the recording in progress.
@@ -112,7 +116,8 @@ final class NotesModel {
 
   /// A recording started within 2 minutes of the last note joins it as a sibling.
   private func followUpParent(at now: Date) -> String? {
-    guard let last = notes.last, now.timeIntervalSince(last.dateCreated) < 120, !last.isComplete
+    guard let last = notes.last, last.id != followUpSkippedAfter,
+          now.timeIntervalSince(last.dateCreated) < 120, !last.isComplete
     else { return nil }
     return last.parentNoteId
   }
@@ -128,7 +133,12 @@ final class NotesModel {
     return (notes.count, 0)
   }
 
-  func clearInsertionParent() { currentlyExpandedId = nil }
+  /// Tapping below the notes: the next note goes at the bottom, fully left (no selected parent,
+  /// no follow-up of the last note).
+  func insertNextAtBottomRoot() {
+    currentlyExpandedId = nil
+    followUpSkippedAfter = notes.last?.id
+  }
 
   func createTextNote(_ text: String, color: Int) {
     var note = Note(id: UUID().uuidString.lowercased(), outlineId: outlineId, transcript: text,
