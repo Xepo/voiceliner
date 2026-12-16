@@ -18,8 +18,10 @@ enum PlayerState: Equatable {
 ///   the sample-rate converter (the Flutter app's "dummy recording");
 /// - on touch-down the UI flips to "recording" immediately and the audio start is queued; the
 ///   recorder's pre-roll keeps everything from the moment the mic comes up;
-/// - the engine object is reused between recordings; the session is deactivated as soon as a
-///   recording ends, like the original.
+/// - between recordings the engine is paused, not stopped: the mic hardware is off (no indicator,
+///   nothing captured) but the tap and prepared I/O unit stay, so a press only has to restart the
+///   hardware instead of rebuilding the input chain;
+/// - the session is deactivated as soon as a recording ends, like the original.
 @MainActor
 @Observable
 final class AudioController {
@@ -49,6 +51,8 @@ final class AudioController {
     var session: TimeInterval?
     var engine: TimeInterval?
     var engineWasRunning = false
+    /// The mic came back from a paused engine rather than a full (cold) start.
+    var micResumed = false
   }
   private(set) var lastStart: StartTiming?
   private var touchUptime: TimeInterval?
@@ -171,12 +175,12 @@ final class AudioController {
       do {
         try AVAudioSession.sharedInstance().setActive(true)
         let t1 = ProcessInfo.processInfo.systemUptime
-        let wasRunning = rec.isEngineRunning
-        try rec.startEngine()
+        let path = try rec.startEngine()
         let t2 = ProcessInfo.processInfo.systemUptime
         try rec.beginRecording(to: url)
+        let firstSample = rec.firstSampleUptime
         Task { @MainActor in
-          self?.startSucceeded(gen, session: t1 - t0, engine: t2 - t1, wasRunning: wasRunning)
+          self?.startSucceeded(gen, session: t1 - t0, engine: t2 - t1, path: path, firstSample: firstSample)
         }
       } catch {
         log.error("record failed: \(String(describing: error))")
@@ -189,15 +193,44 @@ final class AudioController {
     return true
   }
 
-  private func startSucceeded(_ gen: Int, session: TimeInterval, engine: TimeInterval, wasRunning: Bool) {
-    guard gen == startGeneration, var t = lastStart else { return }
+  private func startSucceeded(_ gen: Int, session: TimeInterval, engine: TimeInterval,
+                              path: EngineRecorder.StartPath, firstSample: TimeInterval?) {
+    guard gen == startGeneration else { return }
+    if path != .alreadyRunning { watchForSilentMic(gen) }
+    guard var t = lastStart else { return }
     t.session = session
     t.engine = engine
-    t.engineWasRunning = wasRunning
-    // Already capturing (warm-up still running): pre-roll covers the press, so the mic was live.
-    if wasRunning, t.toFirstSample == nil { t.toFirstSample = 0 }
+    t.engineWasRunning = path == .alreadyRunning
+    t.micResumed = path == .resumed
+    if t.toFirstSample == nil {
+      if path == .alreadyRunning {
+        // Already capturing (warm-up still running): pre-roll covers the press.
+        t.toFirstSample = 0
+      } else if let firstSample, let touch = touchUptime {
+        t.toFirstSample = max(firstSample - touch, 0)
+      }
+    }
     lastStart = t
     logStart()
+  }
+
+  /// A started engine that delivers no audio would record silence. If nothing has arrived half a
+  /// second after the mic started, restart it from scratch once; the open file is kept.
+  private func watchForSilentMic(_ gen: Int) {
+    let rec = recorder
+    Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      guard let self, gen == self.startGeneration, self.isRecording else { return }
+      self.audioQueue.async {
+        guard rec.firstSampleUptime == nil else { return }
+        log.error("no mic audio 500ms after start; restarting the mic")
+        do {
+          try rec.restartCold()
+        } catch {
+          log.error("mic restart failed: \(String(describing: error))")
+        }
+      }
+    }
   }
 
   private func startFailed(_ gen: Int, onFailure: @MainActor () -> Void) {
@@ -226,7 +259,7 @@ final class AudioController {
     let ms = { (s: TimeInterval?) in s.map { "\(Int(($0 * 1000).rounded()))ms" } ?? "n/a" }
     let line = "touch→app \(ms(t.toHandler)), →shown \(ms(t.toRecordingShown)), "
       + "→mic \(ms(t.toFirstSample)); session \(ms(t.session)), engine \(ms(t.engine))"
-      + (t.engineWasRunning ? " (engine was running)" : "")
+      + (t.engineWasRunning ? " (engine was running)" : t.micResumed ? " (resumed)" : " (cold)")
     log.info("\(line, privacy: .public)")
   }
 
@@ -242,11 +275,13 @@ final class AudioController {
   @discardableResult
   func stopRecording() -> TimeInterval {
     let rec = recorder
-    let duration = audioQueue.sync { () -> TimeInterval in
+    let (duration, firstSample) = audioQueue.sync { () -> (TimeInterval, TimeInterval?) in
       let d = rec.endRecording()
-      rec.stopEngine()
-      return d
+      let first = rec.firstSampleUptime
+      rec.pauseEngine()
+      return (d, first)
     }
+    if let firstSample { firstBuffer(at: firstSample) }
     if configured { state = .ready }
     releaseSession(after: .zero)
     return duration
@@ -305,7 +340,7 @@ final class AudioController {
       guard !self.isRecording, self.state != .playing, self.primeTask == nil else { return }
       let rec = self.recorder
       self.audioQueue.async {
-        rec.stopEngine()
+        rec.pauseEngine()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       }
     }
@@ -314,11 +349,14 @@ final class AudioController {
   private func interruptionBegan() {
     if primeTask != nil { finishPrime() }
     let rec = recorder
+    // A full stop: after an interruption the prepared I/O unit can't be trusted to resume.
     audioQueue.async { rec.stopEngine() }
   }
 
   private func mediaReset() {
     configured = false
+    let rec = recorder
+    audioQueue.async { rec.resetEngine() }
     configureSession()
   }
 }

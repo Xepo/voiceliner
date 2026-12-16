@@ -69,7 +69,8 @@ struct SettingsView: View {
           LabeledContent("Touch → recording shown", value: Self.ms(t.toRecordingShown))
           LabeledContent("Touch → mic live", value: Self.ms(t.toFirstSample))
           LabeledContent("Audio session on", value: Self.ms(t.session))
-          LabeledContent("Mic start", value: t.engineWasRunning ? "already on" : Self.ms(t.engine))
+          LabeledContent("Mic start", value: t.engineWasRunning ? "already on"
+                           : "\(Self.ms(t.engine)) (\(t.micResumed ? "warm" : "cold"))")
         } header: {
           Text("Last Recording Start")
         } footer: {
